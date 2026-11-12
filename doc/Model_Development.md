@@ -5,33 +5,49 @@ Other detector settings strongly depend on the parameters that were used for the
 Also, the installed Nvidia driver and CUDA component versions need to be tightly managed.
 
 ## Running TensorRT optimizations
-Nvidia documentation states that ideally the TensorRT optimizations should be run on exactly the same GPU model that will be used for inferencing. If that is not possible, the next best thing is running the optimization process on the smallest GPU variant (that is going to be used) of a certain generation and it should translate reasonably well to bigger variants.
+Nvidia documentation states that ideally the TensorRT optimizations should be run on exactly the same GPU model that will be used for inferencing. If that is not possible, the next best thing is running the optimization process on the smallest GPU variant (that is going to be used) of a certain generation and it should translate reasonably well to bigger variants.\
+If one engine needs to run on several GPU models, build a portable engine instead (see [Portable engines](#portable-engines-hardware-compatibility-mode)).
 
-The following parameters work reasonably well with the m-sized YOLOv8 model (with only some optimization routines skipped due to limited memory) on an A2000 6GB
-and bring a considerable performance uplift (roughly 3x):
-- imgsz: 1280
-- dynamic: True
-- batch: 1
-- half: True
-For inferencing it would probably be ideal to optimize for batch size 2 on an A2000 12GB,
-as the optimization process appears to consume significantly more memory than inferencing.
+## Portable engines (hardware compatibility mode)
+By default, a TensorRT engine only runs on the GPU model it was built on. Since TensorRT 8.6, hardware compatibility mode
+can build an engine that runs on any Ampere or newer GPU (e.g. built on an A2000, run on an RTX 4000 Ada or an L4).
+
+Things to keep in mind:
+- Portable engines can be somewhat slower than engines built for one specific GPU, because TensorRT can only use optimizations
+  that work on every supported architecture. Measure throughput on the target hardware.
+- Hardware compatibility is only supported on desktop and server GPUs, not on Jetson devices or DLA.
+- The engine still only works with the TensorRT version it was built with (see `tensorrt-cu12` in `pyproject.toml`).
+  So the build machine and the target machine must use the same TensorRT version.
+- All other build parameters (inference size, batch size, half precision) still apply, as described above.
 
 ### Example using ultralytics TensorRT adapter
+The ultralytics `export()` function has no parameter for the hardware compatibility level, so the TensorRT builder
+has to be patched before exporting:
 ```python
+import tensorrt
 from ultralytics import YOLO
 
-# Load the YOLOv8 model
-model = YOLO('yolov8m.pt')
+# Ultralytics' export() has no option for the hardware compatibility level,
+# so patch the TensorRT builder to apply it to every builder config it creates.
+_orig_create_builder_config = tensorrt.Builder.create_builder_config
 
-# Export the model to TensorRT format
+def _create_builder_config(self):
+    config = _orig_create_builder_config(self)
+    config.hardware_compatibility_level = tensorrt.HardwareCompatibilityLevel.AMPERE_PLUS
+    return config
+
+tensorrt.Builder.create_builder_config = _create_builder_config
+
+model = YOLO('yolo11m.pt')
+
 model.export(
-    format='engine', 
-    device=0, 
-    imgsz=(1280,1280), 
-    dynamic=True, 
+    format='engine',
+    device=0,
+    imgsz=(736,1280),
+    dynamic=True,
     batch=1,
     half=True,
-)  # creates 'yolov8m.engine'
+)  # creates 'yolo11m.engine', usable on all Ampere+ GPUs
 ```
 
 ### Example using TensorRT tools on Jetson Orin NX (temporary notes)
