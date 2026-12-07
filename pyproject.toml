@@ -27,11 +27,18 @@ tensorrt-cu12-libs = {version = "10.13.2.6", source = "nvidia"}
 tensorrt-cu12-bindings = {version = "10.13.2.6", source = "nvidia"}
 openvino = "2025.4.1"
 ultralytics = "8.3.191"
+torch = {version = "2.7.1", source = "pytorch-cu128"}
+torchvision = {version = "0.22.1", source = "pytorch-cu128"}
 
 [[tool.poetry.source]]
 name = "nvidia"
 url = "https://pypi.nvidia.com/"
 priority = "supplemental"
+
+[[tool.poetry.source]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+priority = "explicit"
 
 [build-system]
 requires = ["poetry-core"]

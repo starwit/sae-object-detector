@@ -7,6 +7,12 @@ This component is part of the Starwit Awareness Engine (SAE). See umbrella repo 
 - Set environment variable `NVIDIA_TENSORRT_DISABLE_INTERNAL_PIP=True` (otherwise `tensorrt-*` installation will fail)
 - Run `poetry install`
 
+## GPU Requirements (Nvidia)
+- PyTorch is built against CUDA 12.8 (`cu128`). The host needs an Nvidia driver **>= 570**.
+- Supported GPU architectures: Turing (sm_75), Ampere (sm_80/86), Hopper (sm_90) and Blackwell (sm_100/120, e.g. RTX 50xx).
+  Older GPUs (Volta and earlier) are no longer supported.
+- TensorRT engines are tied to the GPU and the TensorRT/CUDA version they were built with. After switching to a new GPU (e.g. Blackwell), rebuild them (see [model development](doc/Model_Development.md)).
+
 ## How to Build
 
 See [dev readme](doc/DEV_README.md) for build instructions.
@@ -27,6 +33,11 @@ The following Github Actions are available:
 With [dependabot.yml](.github/dependabot.yml) a scheduled version update via Dependabot is configured. Dependabot creates a pull request if newer versions are available and the compilation is checked via PR build.
 
 ## Changelog
+### 4.3.1
+- Update `sae-cv-base` to 0.3.0 (PyTorch 2.7.1 built against CUDA 12.8, adds support for Nvidia Blackwell GPUs / sm_120, e.g. RTX 5070 Ti)
+- Requires Nvidia driver >= 570; drops support for GPUs older than Turing (sm_75)
+- TensorRT stays at 10.13.2.6; existing engines keep working on their GPUs, but a new GPU (e.g. Blackwell) needs its own engine (or a portable one)
+
 ### 4.3.0
 - Update `visionlib` to 1.x (migration from redis-py to valkey-py)
 - Add optional backpressure, separately configurable for input (`redis.input_backpressure`) and output (`redis.output_backpressure`), both off by default: messages are slowed down instead of dropped when a stage cannot keep up

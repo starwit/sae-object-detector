@@ -2,7 +2,7 @@
 A model optimized with Nvidia TensorRT can be much faster (200-300% increase in throughput), but is a lot more difficult to handle
 compare to the pytorch model, which is very portable.\
 Other detector settings strongly depend on the parameters that were used for the TensorRT optimizization, e.g. inference size and batch size.\
-Also, the installed Nvidia driver and CUDA component versions need to be tightly managed.
+Also, the installed Nvidia driver and CUDA component versions need to be tightly managed. The Docker image currently requires an Nvidia driver >= 570 (CUDA 12.8).
 
 ## Running TensorRT optimizations
 Nvidia documentation states that ideally the TensorRT optimizations should be run on exactly the same GPU model that will be used for inferencing. If that is not possible, the next best thing is running the optimization process on the smallest GPU variant (that is going to be used) of a certain generation and it should translate reasonably well to bigger variants.\
