@@ -3,7 +3,7 @@
 Starts the producer and the detector (from --code-dir, with --settings), waits for warmup, then measures for
 --duration seconds:
   fps                 detector output frames/s (all streams)
-  gpu_util            mean nvidia-smi utilization.gpu during the window (%)
+  gpu_util            mean utilization of the detector's GPU during the window (%; nvidia-smi or intel_gpu_top)
   cpu_cores           detector process CPU time / wall time (user+sys, all threads)
   cpu_ms_per_frame    detector CPU time per output frame
   lat_p50/p95_ms      now - frame.timestamp_utc_ms at the time the output is read
@@ -25,6 +25,7 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
+from typing import Optional
 
 import psutil
 import pybase64
@@ -112,10 +113,24 @@ def parse_intel_gpu_top(stream):
                 yield max(busy)
 
 
+def nvidia_gpu_of(pid: int) -> Optional[str]:
+    """UUID of the GPU the process uses, from nvidia-smi's compute apps (None if not listed)."""
+    try:
+        out = subprocess.run(['nvidia-smi', '--query-compute-apps=pid,gpu_uuid', '--format=csv,noheader'],
+                             capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in out.splitlines():
+        app_pid, _, uuid = line.partition(',')
+        if app_pid.strip() == str(pid):
+            return uuid.strip()
+    return None
+
+
 class GpuSampler(threading.Thread):
     """Samples GPU utilization with whatever tool is available: nvidia-smi or intel_gpu_top (else nothing)."""
 
-    def __init__(self):
+    def __init__(self, pid: int):
         super().__init__(daemon=True)
         self.values = []
         self.proc = None
@@ -123,6 +138,12 @@ class GpuSampler(threading.Thread):
         if shutil.which('nvidia-smi'):
             self.source = 'nvidia-smi'
             cmd = ['nvidia-smi', '--query-gpu=utilization.gpu', '--format=csv,noheader,nounits', '-lms', '200']
+            # Without -i, nvidia-smi prints one line per GPU, so idle GPUs would be averaged in
+            gpu_uuid = nvidia_gpu_of(pid)
+            if gpu_uuid:
+                cmd += ['-i', gpu_uuid]
+            else:
+                print('Could not find the detector\'s GPU in nvidia-smi, gpu_util is averaged over all GPUs', flush=True)
         elif shutil.which('intel_gpu_top'):
             self.source = 'intel_gpu_top'
             cmd = ['intel_gpu_top', '-J', '-s', '200']
@@ -302,7 +323,7 @@ def main():
             time.sleep(0.5)
         time.sleep(args.warmup)
 
-        gpu = GpuSampler()
+        gpu = GpuSampler(dproc.pid)
         gpu.start()
         cpu0 = dproc.cpu_times()
         ctx0 = ctx_switches(dproc.pid)

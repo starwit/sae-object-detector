@@ -98,7 +98,7 @@ Each run prints one JSON line and appends it to `results.jsonl`. All values cove
 | Field | Meaning |
 |---|---|
 | `fps` | Output frames per second over all streams |
-| `gpu_util` | Mean GPU utilization in %: `nvidia-smi` (share of time a kernel was running) or `intel_gpu_top` (busiest engine). Empty if neither works |
+| `gpu_util` | Mean GPU utilization in %: `nvidia-smi` (share of time a kernel was running, only the GPU the detector runs on) or `intel_gpu_top` (busiest engine). Empty if neither works |
 | `gpu_util_source`, `host` | Where `gpu_util` came from, and the machine |
 | `device` | The configured `model.device` |
 | `openvino_device` | The device OpenVINO actually ran on (from the detector log). `intel:gpu` silently falls back to `AUTO` (usually the CPU) if the GPU is unusable, so check this |
