@@ -25,6 +25,9 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 [ -x "$PY" ] || die "No venv at .venv. Run 'poetry install' in the repository root first."
 [ -f "$VIDEO" ] || die "Video '$VIDEO' not found."
 
+$PY -c "from turbojpeg import TurboJPEG; TurboJPEG()" 2>/dev/null \
+    || die "libturbojpeg not found (needed by producer and detector). Install it, e.g. 'sudo apt install libturbojpeg0'."
+
 echo "== OpenVINO devices"
 $PY -c "
 import openvino as ov

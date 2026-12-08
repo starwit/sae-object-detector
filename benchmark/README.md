@@ -27,7 +27,8 @@ They run the real stage (`main.py`) against a private Valkey, feed it pre-encode
    ../../.venv/bin/python -c "from ultralytics import YOLO; YOLO('yolov8m.pt').export(format='engine', device=0, imgsz=(736,1280), dynamic=True, batch=8, half=True)"
    ```
    The engine export takes ~5 minutes. Don't run other GPU work meanwhile; TensorRT uses the free GPU memory for tactic selection.
-3. The producer reads frames from a video (`--video`, required). Any traffic video works; it
+3. The detector and the producer need the system library libturbojpeg (`sudo apt install libturbojpeg0`).
+4. The producer reads frames from a video (`--video`, required). Any traffic video works; it
    is scaled to 1280x720 and JPEG-encoded once at startup, so the producer itself stays cheap.
 
 All commands below run from `benchmark/` with the project venv (`../.venv/bin/python`).
