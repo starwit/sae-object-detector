@@ -11,22 +11,15 @@
 # Result: benchmark/results-<host>-<time>.tgz
 set -euo pipefail
 cd "$(dirname "$0")"
+source common.sh
 
-PY="$(cd .. && pwd)/.venv/bin/python"  # not realpath: that resolves the venv symlink to the system python
-[ $# -ge 1 ] || { echo "Usage: $0 <video>" >&2; exit 1; }
+[ $# -ge 1 ] || die "Usage: $0 <video>"
 VIDEO=$(realpath "$1" 2>/dev/null || echo "$1")
-PORT=6390
 QUICK=${OD_QUICK:-0}
 OUT=results-$(hostname)-$(date +%Y%m%d-%H%M)
 
-die() { echo "ERROR: $*" >&2; exit 1; }
-
 # ---------------------------------------------------------------- pre-flight
-[ -x "$PY" ] || die "No venv at .venv. Run 'poetry install' in the repository root first."
-[ -f "$VIDEO" ] || die "Video '$VIDEO' not found."
-
-$PY -c "from turbojpeg import TurboJPEG; TurboJPEG()" 2>/dev/null \
-    || die "libturbojpeg not found (needed by producer and detector). Install it, e.g. 'sudo apt install libturbojpeg0'."
+check_basics "$VIDEO"
 
 echo "== OpenVINO devices"
 $PY -c "
@@ -59,29 +52,7 @@ else
 fi
 
 # ---------------------------------------------------------------- private Valkey
-if $PY -c "import socket, sys; sys.exit(0 if socket.socket().connect_ex(('localhost', $PORT)) == 0 else 1)"; then
-    die "Port $PORT is already in use. The benchmark flushes its Valkey, so it needs its own: stop whatever runs on $PORT."
-fi
-VALKEY_PID=""
-cleanup() {
-    if [ -n "$VALKEY_PID" ]; then kill "$VALKEY_PID" 2>/dev/null || true; fi
-    docker stop od-bench-valkey >/dev/null 2>&1 || true
-}
-trap cleanup EXIT
-if docker info >/dev/null 2>&1; then
-    docker run -d --rm --name od-bench-valkey -p $PORT:6379 valkey/valkey:8 valkey-server --save '' --appendonly no >/dev/null
-elif command -v valkey-server >/dev/null; then
-    valkey-server --port $PORT --save '' --appendonly no >/dev/null &
-    VALKEY_PID=$!
-else
-    die "Neither docker (usable by this user) nor valkey-server is available to start a private Valkey."
-fi
-for _ in $(seq 50); do
-    $PY -c "import valkey; valkey.Valkey(port=$PORT).ping()" 2>/dev/null && break
-    sleep 0.2
-done
-$PY -c "import valkey; valkey.Valkey(port=$PORT).ping()" || die "Valkey on port $PORT did not come up"
-echo "== Valkey running on port $PORT"
+start_valkey
 
 # ---------------------------------------------------------------- models
 # Two exports: batch=1 lets ultralytics run whole batches in one request (LATENCY mode),
@@ -140,11 +111,14 @@ bench() { # name model streams mode fps [max batch size]
                 --warmup $WARMUP --duration $DURATION --results "$OUT/results.jsonl"
                 --detector-env "MODEL__WEIGHTS_PATH=$PWD/models/yolov8m_$2_openvino_model")
     [ -n "${6:-}" ] && args+=(--max-batch-size "$6")
-    echo "-- $1"
-    $PY bench.py "${args[@]}" | tail -1 || echo "run $1 failed, see $OUT/logs"
+    i=$((i + 1))
+    echo "-- [$i/$N] $1"
+    bench_quiet "$1" "${args[@]}"
     cp logs/intel-$1.*.log "$OUT/logs/" 2>/dev/null || true
 }
 
+if [ "$QUICK" = 1 ]; then N=4; else N=11; fi
+i=0
 echo "== Detector benchmarks"
 for m in b1 b8; do
     for bs in $BATCHES; do bench "$m-1stream-bs$bs" $m 1 flat 0 $bs; done
@@ -154,21 +128,7 @@ done
 
 # ---------------------------------------------------------------- summary
 echo "== Summary"
-$PY - "$OUT/results.jsonl" <<'PYEOF' | tee "$OUT/summary.txt"
-import json, sys
-print(f"{'run':38} {'fps':>6} {'gpu%':>5} {'cpu ms/f':>9} {'batch':>6} {'p50 ms':>8}  device")
-try:
-    lines = open(sys.argv[1]).read().splitlines()
-except FileNotFoundError:
-    lines = []
-for line in lines:
-    r = json.loads(line)
-    fmt = lambda v: '-' if v is None else v
-    print(f"{r['name']:38} {r['fps']:>6} {fmt(r['gpu_util']):>5} {r['cpu_ms_per_frame']:>9} {fmt(r['stages'].get('avg_batch')):>6} "
-          f"{fmt(r['lat_p50_ms']):>8}  {fmt(r.get('openvino_device'))}")
-    if r.get('openvino_device') and 'GPU' not in r['openvino_device']:
-        print('   ^ WARNING: OpenVINO did not run on the GPU')
-PYEOF
+$PY summary.py "$OUT/results.jsonl" --expect-gpu | tee "$OUT/summary.txt"
 
 tar czf "$OUT.tgz" "$OUT"
 echo

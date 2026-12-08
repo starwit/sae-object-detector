@@ -10,14 +10,17 @@ They run the real stage (`main.py`) against a private Valkey, feed it pre-encode
 | `model_ceiling.py` | Raw model throughput without the pipeline (GPU-resident input, no pre/post-processing) |
 | `run_matrix.sh` | Runs all scenarios for the current code, and optionally the old code (baseline) |
 | `run_intel.sh` | Everything for an Intel GPU machine in one go (setup checks, exports, runs, results archive) |
+| `summary.py` | Prints a results file (JSON lines) as a table |
+| `common.sh` | Shared helpers of the `run_*.sh` scripts (pre-flight checks, private Valkey, progress output) |
 | `settings.bench.{trt,pt,pt16}.yaml` | Detector settings per model variant on the GPU (TensorRT engine, PyTorch fp32, PyTorch fp16) |
 | `settings.bench.{cpu,ov}.yaml` | Detector settings on the CPU (PyTorch, OpenVINO; export with `format='openvino', imgsz=(736,1280), dynamic=True`) |
 | `settings.bench.arc.yaml` | OpenVINO on an Intel GPU (`device: intel:gpu`, integrated or Arc) |
 
 ## Setup
 
-1. Start a **private** Valkey on port 6390. Do not use a Valkey that other components use: `bench.py` flushes it before
-   every run (and refuses to run against port 6379).
+1. For `bench.py` alone, start a **private** Valkey on port 6390 (the `run_*.sh` scripts start and stop their own).
+   Do not use a Valkey that other components use: `bench.py` flushes it before every run (and refuses to run against
+   port 6379).
    ```bash
    docker run -d --rm --name od-bench-valkey -p 6390:6379 valkey/valkey:8 valkey-server --save "" --appendonly no
    ```
@@ -68,7 +71,10 @@ git worktree add --detach /tmp/od-baseline <old commit>
 ./run_matrix.sh traffic.mp4 /tmp/od-baseline
 ```
 Without the baseline directory only the current code runs. The model variants come from `MODELS` (default `trt pt pt16`),
-e.g. `MODELS="ov cpu" ./run_matrix.sh traffic.mp4`.
+e.g. `MODELS="ov cpu" ./run_matrix.sh traffic.mp4`. The script starts and stops its own Valkey on port 6390 (docker or
+`valkey-server`; it aborts if the port is taken), prints a short line per run, and ends with a summary table. The results
+go to `results-matrix-<host>-<time>.jsonl`, the table to the `.txt` next to it. To print any results file as a table:
+`../.venv/bin/python summary.py results.jsonl`.
 
 Model ceiling (the most fps the full detector can reach):
 ```bash
