@@ -43,6 +43,8 @@ With [dependabot.yml](.github/dependabot.yml) a scheduled version update via Dep
   fraction of the CPU time per frame; see [benchmark](benchmark/README.md)
 - Normalization and letterbox padding run on the inference device; input frames are transferred as uint8
 - Native thread pools are capped (torch, OpenCV, BLAS), which avoids oversubscription on CPUs with many cores
+- Intel GPUs (OpenVINO, `intel:gpu`): ~40% more throughput at a fraction of the CPU time (integrated Arc 140T: 20 → 29 fps,
+  300 → 22 ms CPU per frame). Export OpenVINO models with `batch=1`, see [model development](doc/Model_Development.md)
 - Batches form dynamically from the frames that queue up while the model is busy: small batches (low latency) at light load,
   full batches under load
 - **Breaking:** `max_batch_interval` is removed (an old value is ignored). `max_batch_size` is optional and defaults to the

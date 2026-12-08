@@ -74,3 +74,14 @@ yolo export model=yolov8m.pt format=onnx simplify=True dynamic=True batch=4 imgs
 # Convert ONNX model to TensorRT engine format, explicitly specifying the range of dynamic dimensions
 trtexec --onnx=yolov8m.onnx --saveEngine=yolov8m.engine --fp16 --minShapes=images:1x3x640x640 --optShapes=images:4x3x736x1280 --maxShapes=images:4x3x736x1280
 ```
+
+# Intel OpenVINO
+For Intel GPUs (`device: intel:gpu`, integrated or Arc) and `intel:cpu`, export the model to OpenVINO with batch size 1 and
+dynamic shapes, and point `model.weights_path` at the exported directory:
+```python
+from ultralytics import YOLO
+YOLO('yolov8m.pt').export(format='openvino', imgsz=(736, 1280), dynamic=True, batch=1)
+```
+The detector still batches (`max_batch_size` defaults to 8): with a `batch=1` export, ultralytics runs a whole batch as one
+inference request. An export with `batch=8` makes it run every image as its own asynchronous request instead, which was
+~20% slower on an integrated Arc GPU and needed twice the CPU. See the Intel results in [benchmark](../benchmark/README.md).

@@ -137,8 +137,8 @@ few minutes first. Prerequisites:
 - The export decides how ultralytics batches: exported with `batch=1` (and `dynamic=True`), a batch runs as one request
   (LATENCY mode); exported with `batch=8`, each image of a batch runs as its own async request (CUMULATIVE_THROUGHPUT).
   The script exports and measures both (`models/yolov8m_b{1,8}_openvino_model`; ultralytics always writes
-  `yolov8m_openvino_model`, so the script renames it). The default `max_batch_size` of 8 is unverified on Intel GPUs,
-  hence the batch sweep.
+  `yolov8m_openvino_model`, so the script renames it). The `batch=1` export is clearly better, and the default
+  `max_batch_size` of 8 fits; see the results below.
 
 ## Results
 
@@ -202,6 +202,37 @@ batch 1; at batch 4, PyTorch drops to 2.4 fps and OpenVINO stays at 3.1 fps. Fla
 On the CPU the model uses ~99% of the CPU time, so the pipeline changes neither help nor hurt much (PyTorch is a few
 percent slower: the decode threads compete with torch's threads for the cores). Batching does not help on the CPU
 (PyTorch gets slower) and only adds latency, so `max_batch_size` defaults to 1 on device `cpu`.
+
+### Intel GPU (`device: intel:gpu`, OpenVINO)
+
+Measured 2026-12-08 with `run_intel.sh` on a Core Ultra 5 225H (14 cores) with integrated Arc 140T graphics (i915 driver),
+OpenVINO 2025.4.1, yolov8m 736x1280 (fp32 export, the GPU plugin computes in fp16). Everything ran on `GPU.0`.
+
+**Model ceiling** (fps at batch 1 / 4 / 8): `batch=1` export 30 / 36 / 37, `batch=8` export 30 / 30 / 30. With the
+`batch=8` export, ultralytics runs each image as its own async request, which gains nothing from batching. On the CPU of
+the same machine the model does 3.0 fps.
+
+Detector, `batch=1` export, flat-out:
+
+| Scenario | `max_batch_size` | fps | GPU util | CPU ms/frame |
+|---|---|---|---|---|
+| 1 stream | 1 | 24.0 | 80% | 48 |
+| 1 stream | 2 | 28.0 | 82% | 35 |
+| 1 stream | 4 | 26.2 | 68% | 29 |
+| 1 stream | 8 | **28.8** | 69% | **22** |
+| 8 streams | 8 (default) | 28.5 | 69% | 22 |
+
+The `batch=8` export reaches only 23–26 fps at 45–52 ms CPU per frame (an extra OpenVINO thread keeps 0.75 cores busy).
+So export OpenVINO models for Intel GPUs with `batch=1, dynamic=True` and keep the default `max_batch_size` of 8.
+8 streams at 3 fps each (24 fps) run at ~85% load; p50 latency 2 s, partly still backlog from the warmup.
+
+The pipeline reaches ~77% of the model ceiling. The rest is the inference thread preparing the next batch on the CPU
+(~5.6 ms per frame: padding, layout, /255) while the GPU waits; on CUDA this runs on the GPU instead.
+
+Before two fixes it reached 20 fps at 300–400 ms CPU per frame (6–7 cores): torch used all 14 threads for this CPU-side
+preparation (spin-waiting OpenMP workers), and normalization used a lookup table (`lut[x]`, 16 ms per frame on the CPU)
+instead of a plain division (1–2 ms). Now torch runs with 1 thread on `intel:` devices as well, and normalization is a
+division on every device.
 
 ### Where the gains come from
 
