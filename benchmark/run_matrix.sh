@@ -19,8 +19,12 @@ OUT=results-matrix-$(hostname)-$(date +%Y%m%d-%H%M)
 
 check_basics "$VIDEO"
 [ -z "$BASELINE" ] || [ -f "$BASELINE/main.py" ] || die "No main.py in baseline dir '$BASELINE'"
+HAS_CUDA=$($PY -c "import torch; print(int(torch.cuda.is_available()))")
 for model in $MODELS; do
     [ -f settings.bench.$model.yaml ] || die "No settings.bench.$model.yaml"
+    device=$($PY -c "import yaml; print(yaml.safe_load(open('settings.bench.$model.yaml'))['model'].get('device', 'cuda'))")
+    [[ $device != cuda* ]] || [ "$HAS_CUDA" = 1 ] \
+        || die "'$model' needs an NVIDIA GPU (device: $device), but CUDA is not available. Choose other variants, e.g. MODELS=arc"
 done
 echo "== Models (missing ones are built)"
 for model in $MODELS; do
