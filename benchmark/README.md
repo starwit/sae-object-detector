@@ -1,0 +1,183 @@
+# Object detector benchmark
+
+Tools to measure how well the object detector uses the GPU, and how much CPU it needs for that.
+They run the real stage (`main.py`) against a private Valkey, feed it pre-encoded JPEG frames, and read its output streams.
+
+| File | Purpose |
+|---|---|
+| `bench.py` | Runs one scenario end to end (producer + detector + measurement) and prints/appends a JSON result |
+| `produce.py` | Load generator: publishes JPEG frames from a video to `videosource:streamN` |
+| `model_ceiling.py` | Raw model throughput without the pipeline (GPU-resident input, no pre/post-processing) |
+| `run_matrix.sh` | Runs all scenarios for the old code (baseline) and the current code |
+| `settings.bench.{trt,pt,pt16}.yaml` | Detector settings per model variant on the GPU (TensorRT engine, PyTorch fp32, PyTorch fp16) |
+| `settings.bench.{cpu,ov}.yaml` | Detector settings on the CPU (PyTorch, OpenVINO; export with `format='openvino', imgsz=(736,1280), dynamic=True`) |
+
+## Setup
+
+1. Start a **private** Valkey on port 6390. Do not use a Valkey that other components use: `bench.py` flushes it before
+   every run (and refuses to run against port 6379).
+   ```bash
+   docker run -d --rm --name od-bench-valkey -p 6390:6379 valkey/valkey:8
+   ```
+2. Put the models into `benchmark/models/` (git-ignored). The settings expect yolov8m with an input of 736x1280:
+   ```bash
+   mkdir -p benchmark/models && cp yolov8m.pt benchmark/models/ && cd benchmark/models
+   ../../.venv/bin/python -c "from ultralytics import YOLO; YOLO('yolov8m.pt').export(format='engine', device=0, imgsz=(736,1280), dynamic=True, batch=8, half=True)"
+   ```
+   The engine export takes ~5 minutes. Don't run other GPU work meanwhile; TensorRT uses the free GPU memory for tactic selection.
+3. The producer reads frames from a video (`--video`, default `~/Videos/WOB_counter.mp4`). Any traffic video works; it
+   is scaled to 1280x720 and JPEG-encoded once at startup, so the producer itself stays cheap.
+
+All commands below run from `benchmark/` with the project venv (`../.venv/bin/python`).
+
+## Scenarios
+
+| | Producer | What it shows |
+|---|---|---|
+| **A** | 1 stream, `--mode flat` | Replay of a single stream as fast as the detector can go |
+| **B** | 8 streams, `--mode flat` | Maximum throughput with many cameras |
+| **C** | 8 streams, `--mode realtime --fps 3` | CPU cost per frame at the same, moderate load for every configuration |
+| **C2** | 8 streams, `--mode realtime --fps 15` | Real-time load close to the GPU limit (latency) |
+
+Producer modes:
+- `flat` keeps the consumer-group lag of each input stream at `--max-lag` (default 16), polling every 5 ms. The detector
+  never starves and Valkey never trims unread frames. The detector must run with `redis.input_backpressure.enabled`
+  so that the lag is visible (the bench settings do).
+- `realtime` publishes each stream at a fixed rate, like cameras. Nothing waits for the detector; if it is too slow,
+  latency grows until frames get trimmed (MAXLEN 64).
+- `visionlib` publishes through visionlib's `ValkeyPublisher` with backpressure, like a real replay pipeline. Its gate
+  polls the lag only every 200 ms with a threshold of 5, so it can starve a fast detector. Use it to measure that
+  effect, not the detector.
+
+## Running
+
+One scenario:
+```bash
+../.venv/bin/python bench.py --name trt-B --settings settings.bench.trt.yaml --streams 8 --mode flat
+```
+Useful options: `--code-dir` (run another checkout of the detector, e.g. a `git worktree` of an older commit),
+`--max-batch-size`, `--warmup`/`--duration` (seconds), `--detector-env KEY=VALUE` (any setting, e.g.
+`--detector-env DECODE_WORKERS=2`), `--wrap` (command prefix for the detector, e.g. a profiler).
+
+Before/after comparison of all scenarios (~20 minutes):
+```bash
+git worktree add --detach /tmp/od-baseline <old commit>
+./run_matrix.sh /tmp/od-baseline
+```
+
+Model ceiling (the most fps the full detector can reach):
+```bash
+../.venv/bin/python model_ceiling.py models/yolov8m.engine
+../.venv/bin/python model_ceiling.py models/yolov8m.pt --fp16
+```
+
+Profiling with py-spy (ptrace is usually restricted to child processes, so py-spy launches the detector):
+```bash
+../.venv/bin/python bench.py --name prof --settings settings.bench.trt.yaml --streams 8 \
+  --wrap "py-spy record --native --threads --format raw -r 100 -o prof.txt --"
+```
+py-spy only samples Python threads. CPU burnt in native thread pools (OpenMP, BLAS) shows up in `cpu_cores` and
+`thread_cores`, but not in the profile.
+
+## Result fields
+
+Each run prints one JSON line and appends it to `results.jsonl`. All values cover the measurement window only.
+
+| Field | Meaning |
+|---|---|
+| `fps` | Output frames per second over all streams |
+| `gpu_util` | Mean `nvidia-smi` utilization (share of time a kernel was running) |
+| `cpu_cores` | Detector CPU time (all threads, user + system) / wall time |
+| `cpu_ms_per_frame` | Detector CPU time per output frame (the efficiency metric) |
+| `lat_p50_ms`, `lat_p95_ms` | Time from frame creation in the producer until the output is read. Only meaningful in `realtime` mode; in `flat` mode it is dominated by the `--max-lag` frames waiting in Valkey |
+| `threads` | Maximum OS thread count of the detector |
+| `ctx_sw_per_frame` | Context switches (all threads) per frame |
+| `thread_cores` | CPU cores used per OS thread name (the detector names its threads `od-reader`, `od-decode`, `od-inference`, `od-output`) |
+| `stages` | From the detector's Prometheus metrics: `avg_batch` and milliseconds per frame of each stage |
+| `det_per_frame`, `order_violations`, `lost` | Sanity checks: detections per frame, frames out of order within a stream, frames trimmed before they could be read |
+
+The machine should be otherwise idle. Desktop applications that use the GPU or CPU add noise of a few percent.
+
+## Results
+
+Measured 2026-12-07 on an RTX 3070 (8 GB) with a 12-thread CPU. yolov8m, input 736x1280, `max_batch_size` 8,
+frames are 1280x720 JPEGs (~180 KiB). "Before" is commit `83ee325`; "after" is the pipelined stage. 30 s measurement
+after 15 s warmup. In every run nothing was lost and no frame came out of order.
+
+**Model ceiling** (`model_ceiling.py`, fps at batch 1 / 8): TensorRT fp16 170 / 211, PyTorch fp16 76 / 88, PyTorch fp32 44 / 50.
+
+### Maximum throughput
+
+| Model | Scenario | fps before → after | GPU util | CPU cores | CPU ms/frame | Threads |
+|---|---|---|---|---|---|---|
+| TensorRT fp16 | A: 1 stream | 54 → **172** | 42% → 96% | 4.6 → 1.6 | 84 → **9.3** | 22 → 13 |
+| TensorRT fp16 | B: 8 streams | 54 → **175** | 42% → 94% | 4.6 → 1.6 | 85 → **9.3** | 22 → 13 |
+| PyTorch fp32 | A: 1 stream | 29 → **47** | 71% → 99% | 2.9 → 1.2 | 101 → **25** | 22 → 13 |
+| PyTorch fp32 | B: 8 streams | 27 → **45** | 73% → 99% | 2.8 → 1.2 | 104 → **26** | 22 → 13 |
+| PyTorch fp16 | A: 1 stream | – → **85** | – → 98% | – → 1.3 | – → **15** | 13 |
+| PyTorch fp16 | B: 8 streams | – → **85** | – → 97% | – → 1.3 | – → **15** | 13 |
+
+The new code reaches 82–93% of the model ceiling and keeps the GPU 94–99% busy. Before, PyTorch fp16 was identical to
+fp32, because `model.fp16` never took effect.
+
+### Real-time load (8 streams)
+
+| Model | Offered load | fps before → after | CPU ms/frame | Latency p50 / p95 (ms) | Avg batch (after) |
+|---|---|---|---|---|---|
+| TensorRT fp16 | C: 8 × 3 fps | 24 → 24 | 108 → **15** | 75 / 117 → **19 / 47** | 1.3 |
+| TensorRT fp16 | C2: 8 × 15 fps | 54 (overloaded) → **120** | 85 → **10** | 4318 / 4394 → **20 / 33** | 1.5 |
+| PyTorch fp32 | C: 8 × 3 fps | 24 → 24 | 120 → **29** | 151 / 248 → **75 / 115** | 1.8 |
+| PyTorch fp16 | C: 8 × 3 fps | – → 24 | – → **23** | – → **72 / 91** | 2.7 |
+
+At light load, batches stay small (low latency). They grow automatically as load rises.
+
+### Batch size, single stream (GPU)
+
+1 stream flat-out, `max_batch_size` 1 / 2 / 4 / 8:
+
+| Model | fps | GPU util | CPU ms/frame |
+|---|---|---|---|
+| TensorRT fp16 | 143 / 159 / 173 / 179 | 91% / 93% / 94% / 96% | 10.0 / 9.4 / 9.3 / 9.0 |
+| PyTorch fp16 | 70 / 76 / 80 / 86 | 94% / 96% / 97% / 98% | 17.5 / 16.2 / 15.7 / 14.9 |
+
+Batching also pays off for a single replayed stream (+25%). At a real-time 30 fps (TensorRT), every `max_batch_size` gives the
+same latency (p50 26–28 ms, p95 31 ms): batches only form when frames queue up, so a large limit costs nothing at light load.
+
+### CPU (`device: cpu`)
+
+yolov8m, 736x1280, i5-12600KF (6 cores / 12 threads). The model alone does 2.7 fps (PyTorch) and 3.0 fps (OpenVINO) at
+batch 1; at batch 4, PyTorch drops to 2.4 fps and OpenVINO stays at 3.1 fps. Flat-out, 1 stream / 8 streams:
+
+| Model | Code | fps | CPU ms/frame |
+|---|---|---|---|
+| PyTorch | before | 2.6 / 2.5 | 2286 / 2353 |
+| PyTorch | after, `max_batch_size` 1 | 2.5 / 2.3 | 2360 / 2560 |
+| PyTorch | after, `max_batch_size` 8 | 2.4 / 2.0 | 2482 / 2970 |
+| OpenVINO | before | 3.0 / 2.7 | 1978 / 2166 |
+| OpenVINO | after, `max_batch_size` 1 | 2.8 / 3.0 | 1968 / 1986 |
+| OpenVINO | after, `max_batch_size` 8 | 3.0 / 3.0 | 1871 / 1963 |
+
+On the CPU the model uses ~99% of the CPU time, so the pipeline changes neither help nor hurt much (PyTorch is a few
+percent slower: the decode threads compete with torch's threads for the cores). Batching does not help on the CPU
+(PyTorch gets slower) and only adds latency, so `max_batch_size` defaults to 1 on device `cpu`.
+
+### Where the gains come from
+
+Profiling the old code showed one thread that did everything in sequence: the GPU idled while the CPU decoded, prepared
+and serialized frames, and the other way around. The biggest individual costs:
+- **Thread oversubscription:** the CPU-side `float()/255` of every frame ran on torch's OpenMP pool (one thread per
+  physical core, spin-waiting). That pool caused most of the ~4.6 cores. On CPUs with 20+ threads this gets worse,
+  because torch and OpenCV size their pools by core count. The detector now pins torch to 1 thread on GPU devices and
+  runs OpenCV sequentially; its only CPU parallelism is the decode pool (`decode_workers`, default 4).
+- **NMS:** ultralytics silently fell back to a pure-Python NMS loop with one GPU sync per kept box, because torchvision was
+  not imported. That was ~28% of the main thread. This fallback also left duplicate boxes (IoU > 0.9) in the output.
+- **Per-element GPU reads:** output protos were filled with `float(tensor[i])` on GPU tensors, which syncs for every value.
+
+What the new code does instead:
+- Read, decode (thread pool), inference and output run as a pipeline. Frames are decoded while the GPU works.
+- Frames are decoded straight into pinned memory and sent to the GPU as uint8. Padding and normalization happen there.
+- Results come back with one transfer per batch, and outputs are published with one Valkey round-trip per batch.
+
+At high load, the remaining CPU time is mostly JPEG decoding (~4.5 ms per frame) plus the inference thread
+spin-waiting on the GPU (~1 core). Making that thread sleep instead (CUDA blocking sync) was tried: decoding got
+correspondingly more expensive, so it was a net loss.

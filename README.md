@@ -17,6 +17,10 @@ This component is part of the Starwit Awareness Engine (SAE). See umbrella repo 
 
 See [dev readme](doc/DEV_README.md) for build instructions.
 
+## How it works
+The stage runs as a pipeline of threads (read, decode, inference, output), see [inference pipeline](doc/inference_pipeline.drawio)
+(open with draw.io / diagrams.net) for the threads, queues and where the bottlenecks are.
+
 ## Model Development
 In order to detect objects a trained model is necessary. See [model development](doc/Model_Development.md) documentation for more details.
 
@@ -33,6 +37,27 @@ The following Github Actions are available:
 With [dependabot.yml](.github/dependabot.yml) a scheduled version update via Dependabot is configured. Dependabot creates a pull request if newer versions are available and the compilation is checked via PR build.
 
 ## Changelog
+### Unreleased
+- Throughput: the stage now runs as a pipeline of threads (read, decode, inference, output), so the GPU works while the
+  CPU decodes and serializes. With yolov8m at 1280x736 on an RTX 3070 this roughly triples throughput (TensorRT) at a
+  fraction of the CPU time per frame; see [benchmark](benchmark/README.md)
+- Normalization and letterbox padding run on the inference device; input frames are transferred as uint8
+- Native thread pools are capped (torch, OpenCV, BLAS), which avoids oversubscription on CPUs with many cores
+- Batches form dynamically from the frames that queue up while the model is busy: small batches (low latency) at light load,
+  full batches under load
+- **Breaking:** `max_batch_interval` is removed (an old value is ignored). `max_batch_size` is optional and defaults to the
+  TensorRT engine's maximum batch size, 1 on device `cpu` (batching does not help there), or 8 otherwise
+- New settings `decode_workers` and `model.cpu_threads`
+- Fix: `model.fp16` had no effect for PyTorch models and crashed TensorRT models (it was passed to the wrong AutoBackend parameter)
+- Compatibility: existing TensorRT engines keep working. An explicit `max_batch_size` larger than the engine's maximum is capped
+  (with a warning). A model returning fewer results than frames is now an error instead of silently dropping frames.
+  See the TensorRT requirements in [model development](doc/Model_Development.md)
+- Fix: non max suppression could leave duplicate boxes (ultralytics' fallback NMS was used because torchvision was not imported)
+- Fix: frames of different sizes can be mixed in one batch
+- Frames that cannot be decoded are skipped with a warning instead of stopping the stage
+- New metrics: `object_detector_decode_duration`, `_preprocess_duration`, `_inference_duration`, `_postprocess_duration`;
+  `object_detector_get_duration` now measures from decode start to serialized output per frame
+
 ### 4.3.1
 - Update `sae-cv-base` to 0.3.0 (PyTorch 2.7.1 built against CUDA 12.8, adds support for Nvidia Blackwell GPUs / sm_120, e.g. RTX 5070 Ti)
 - Requires Nvidia driver >= 570; drops support for GPUs older than Turing (sm_75)

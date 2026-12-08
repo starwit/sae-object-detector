@@ -15,3 +15,8 @@ target
 dist
 env.sh
 requirements.txt
+# Benchmark artifacts
+!benchmark/*.yaml
+benchmark/models
+benchmark/logs
+benchmark/results.jsonl

@@ -17,6 +17,9 @@ class ModelConfig(BaseModel):
     nms_agnostic: bool = False
     inference_size: tuple[int, int] = (640, 640)
     classes: Optional[List[int]] = None
+    # CPU threads torch may use for inference on device 'cpu' (None -> torch default, i.e. all physical cores).
+    # With a GPU device torch gets a single thread, as it only launches GPU work.
+    cpu_threads: Optional[Annotated[int, Field(ge=1)]] = None
 
 
 class InputBackpressureConfig(BaseModel):
@@ -47,8 +50,11 @@ class RedisConfig(BaseModel):
 class ObjectDetectorConfig(BaseSettings):
     log_level: LogLevel = LogLevel.WARNING
     model: ModelConfig
-    max_batch_size: Annotated[int, Field(ge=1)] = 1
-    max_batch_interval: Annotated[float, Field(ge=0)] = 0
+    # Upper limit for batches, which form from the frames that queue up while the model is busy.
+    # None -> the engine's maximum batch size for TensorRT, 1 on device 'cpu', 8 otherwise. Capped at the engine's maximum.
+    max_batch_size: Optional[Annotated[int, Field(ge=1)]] = None
+    # Number of threads deserializing and decoding input frames in parallel to inference
+    decode_workers: Annotated[int, Field(ge=1)] = 4
     drop_edge_detections: bool = False
     redis: RedisConfig
     prometheus_port: Annotated[int, Field(gt=1024, le=65536)] = 8000
