@@ -13,7 +13,7 @@ They run the real stage (`main.py`) against a private Valkey, feed it pre-encode
 | `summary.py` | Prints a results file (JSON lines) as a table |
 | `common.sh` | Helpers of `run_matrix.sh` (pre-flight checks, private Valkey, progress output, system info) |
 | `settings.bench.{trt,pt,pt16}.yaml` | Detector settings per model variant on the GPU (TensorRT engine, PyTorch fp32, PyTorch fp16) |
-| `settings.bench.{cpu,ov}.yaml` | Detector settings on the CPU (PyTorch, OpenVINO) |
+| `settings.bench.{cpu,ov}.yaml` | Detector settings on the CPU (PyTorch, OpenVINO with `device: intel:cpu`; plain `cpu` would let OpenVINO pick AUTO, i.e. an Intel GPU if present) |
 | `settings.bench.arc.yaml` | OpenVINO on an Intel GPU (`device: intel:gpu`, integrated or Arc) |
 
 ## Setup

@@ -2,7 +2,7 @@
 log_level: INFO
 model:
   weights_path: models/yolov8m_openvino_model   # relative to benchmark/, resolved by bench.py
-  device: cpu
+  device: intel:cpu   # not "cpu": OpenVINO would then pick AUTO, which prefers an Intel GPU
   inference_size: [ 736, 1280 ]
   classes: [ 0, 1, 2, 3, 5, 7 ]
   confidence_threshold: 0.25
