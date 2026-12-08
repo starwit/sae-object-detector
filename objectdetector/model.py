@@ -15,7 +15,7 @@ from .config import ModelConfig, LogLevel
 
 logger = logging.getLogger(__name__)
 
-MODEL_DURATION = Summary('object_detector_model_duration', 'How long the model call takes (without NMS)')
+MODEL_DURATION = Summary('object_detector_model_duration', 'How long the model call takes until its GPU work is done (without NMS; includes the tail of the asynchronous input upload)')
 NMS_DURATION = Summary('object_detector_nms_duration', 'How long non-max suppression takes')
 
 # Source: https://github.com/ultralytics/ultralytics/blob/248405ab9221a56b2a13d28d7a56db4d9fdba2ae/ultralytics/nn/autobackend.py#L160
@@ -88,6 +88,10 @@ class Model:
         Returns one (n, 6) tensor [x1, y1, x2, y2, conf, cls] per image, on the model device."""
         with MODEL_DURATION.time():
             yolo_prediction = self._model(input_tensor)
+            # CUDA kernels run asynchronously: wait for them here, or their time is attributed to NMS (whose
+            # data-dependent indexing is the first sync). Costs no throughput, as NMS would block right after anyway.
+            if input_tensor.is_cuda:
+                torch.cuda.synchronize(input_tensor.device)
 
         with NMS_DURATION.time():
             predictions = non_max_suppression(
