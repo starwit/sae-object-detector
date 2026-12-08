@@ -48,6 +48,7 @@ With [dependabot.yml](.github/dependabot.yml) a scheduled version update via Dep
 - **Breaking:** `max_batch_interval` is removed (an old value is ignored). `max_batch_size` is optional and defaults to the
   TensorRT engine's maximum batch size, 1 on device `cpu` (batching does not help there), or 8 otherwise
 - New settings `decode_workers` and `model.cpu_threads`
+- Removed the Debian/APT packaging (no longer maintained); releases ship as Docker image only
 - Fix: `model.fp16` had no effect for PyTorch models and crashed TensorRT models (it was passed to the wrong AutoBackend parameter)
 - Compatibility: existing TensorRT engines keep working. An explicit `max_batch_size` larger than the engine's maximum is capped
   (with a warning). A model returning fewer results than frames is now an error instead of silently dropping frames.

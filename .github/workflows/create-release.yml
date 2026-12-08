@@ -28,9 +28,6 @@ jobs:
       image: starwitorg/debian-packaging:0.0.3
       volumes:
         - /home/githubrunner/.cache/pypoetry:/root/.cache/pypoetry
-      env:
-        PASSPHRASE: ${{ secrets.OSSRH_GPG_SECRET_KEY_PASSWORD_FLAT }}
-        GPG_KEY: ${{ secrets.OSSRH_GPG_SECRET_KEY_B64 }}
 
     steps:
       #----------------------------------------------
@@ -64,16 +61,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: build apt package
-        run: |
-            echo "Build APT package"
-            bash -c "poetry self add poetry-plugin-export; make build-deb"
-            echo "Finish building APT package"
-
       - name: Create github release
         run: | 
           APP_VERSION=$(poetry version -s) 
-          gh release create $APP_VERSION -F README.md --title "${APP_VERSION}" --target $(git branch --show-current) ./target/*deb ./target/*.dsc
+          gh release create $APP_VERSION -F README.md --title "${APP_VERSION}" --target $(git branch --show-current)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
