@@ -4,7 +4,7 @@
 #
 # Usage (from anywhere): [MODELS="trt pt pt16"] benchmark/run_matrix.sh <video> [baseline code dir]
 #   MODELS selects the settings.bench.<model>.yaml variants (default: the NVIDIA variants "trt pt pt16",
-#   e.g. MODELS="arc" on an Intel GPU, MODELS="ov cpu" on the CPU). Their models must exist in benchmark/models.
+#   e.g. MODELS="arc" on an Intel GPU, MODELS="ov cpu" on the CPU). Missing models are built (build_model.py).
 # Result: benchmark/results-matrix-<host>-<time>/ (results, summary, model ceiling, system info, logs) and a .tgz of it
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -21,8 +21,13 @@ check_basics "$VIDEO"
 [ -z "$BASELINE" ] || [ -f "$BASELINE/main.py" ] || die "No main.py in baseline dir '$BASELINE'"
 for model in $MODELS; do
     [ -f settings.bench.$model.yaml ] || die "No settings.bench.$model.yaml"
+done
+echo "== Models (missing ones are built)"
+for model in $MODELS; do
+    $PY -u build_model.py settings.bench.$model.yaml 2>&1 | tee -a models/build.log \
+        | grep --line-buffered '^\[build\]' | sed 's/^\[build\]/  /' || true
     weights=$($PY -c "import yaml; print(yaml.safe_load(open('settings.bench.$model.yaml'))['model']['weights_path'])")
-    [ -e "$weights" ] || die "Model '$weights' for '$model' not found (see Setup in README.md)"
+    [ -e "$weights" ] || die "Building '$weights' for '$model' failed, see benchmark/models/build.log"
 done
 
 # Plan all runs first, so progress can be shown as [i/n]

@@ -9,10 +9,11 @@ They run the real stage (`main.py`) against a private Valkey, feed it pre-encode
 | `produce.py` | Load generator: publishes JPEG frames from a video to `videosource:streamN` |
 | `model_ceiling.py` | Raw model throughput without the pipeline (GPU-resident input, no pre/post-processing) |
 | `run_matrix.sh` | Model ceiling plus all scenarios for the current code, and optionally the old code (baseline); packs everything into one results folder |
+| `build_model.py` | Builds the model a settings file expects if it is missing (TensorRT engine, OpenVINO export, `.pt` download) |
 | `summary.py` | Prints a results file (JSON lines) as a table |
 | `common.sh` | Helpers of `run_matrix.sh` (pre-flight checks, private Valkey, progress output, system info) |
 | `settings.bench.{trt,pt,pt16}.yaml` | Detector settings per model variant on the GPU (TensorRT engine, PyTorch fp32, PyTorch fp16) |
-| `settings.bench.{cpu,ov}.yaml` | Detector settings on the CPU (PyTorch, OpenVINO; export with `format='openvino', imgsz=(736,1280), dynamic=True`) |
+| `settings.bench.{cpu,ov}.yaml` | Detector settings on the CPU (PyTorch, OpenVINO) |
 | `settings.bench.arc.yaml` | OpenVINO on an Intel GPU (`device: intel:gpu`, integrated or Arc) |
 
 ## Setup
@@ -23,12 +24,11 @@ They run the real stage (`main.py`) against a private Valkey, feed it pre-encode
    ```bash
    docker run -d --rm --name od-bench-valkey -p 6390:6379 valkey/valkey:8 valkey-server --save "" --appendonly no
    ```
-2. Put the models into `benchmark/models/` (git-ignored). The settings expect yolov8m with an input of 736x1280:
-   ```bash
-   mkdir -p benchmark/models && cp yolov8m.pt benchmark/models/ && cd benchmark/models
-   ../../.venv/bin/python -c "from ultralytics import YOLO; YOLO('yolov8m.pt').export(format='engine', device=0, imgsz=(736,1280), dynamic=True, batch=8, half=True)"
-   ```
-   The engine export takes ~5 minutes. Don't run other GPU work meanwhile; TensorRT uses the free GPU memory for tactic selection.
+2. The models live in `benchmark/models/` (git-ignored). `run_matrix.sh` builds missing ones itself; for `bench.py`
+   alone, build them with `../.venv/bin/python build_model.py settings.bench.trt.yaml [...]`. It downloads `yolov8m.pt`
+   if needed and exports at the settings' inference size: TensorRT fp16, dynamic, max batch 8; OpenVINO dynamic, batch 1.
+   The engine build takes ~5 minutes. Don't run other GPU work meanwhile; TensorRT uses the free GPU memory for tactic
+   selection. The full export output goes to `models/build.log` (with `run_matrix.sh`).
 3. The detector and the producer need the system library libturbojpeg (`sudo apt install libturbojpeg0`).
 4. The producer reads frames from a video (`--video`, required). Any traffic video works; it
    is scaled to 1280x720 and JPEG-encoded once at startup, so the producer itself stays cheap.
@@ -70,7 +70,7 @@ git worktree add --detach /tmp/od-baseline <old commit>
 ./run_matrix.sh traffic.mp4 /tmp/od-baseline
 ```
 Without the baseline directory only the current code runs. The model variants come from `MODELS` (default `trt pt pt16`),
-e.g. `MODELS="ov cpu" ./run_matrix.sh traffic.mp4`. The script checks that the models exist, measures the model ceiling
+e.g. `MODELS="ov cpu" ./run_matrix.sh traffic.mp4`. The script builds missing models (see Setup), measures the model ceiling
 of each variant, starts and stops its own Valkey on port 6390 (docker or `valkey-server`; it aborts if the port is taken),
 prints a short line per run, and ends with a summary table. Everything goes to `results-matrix-<host>-<time>/`
 (`results.jsonl`, `summary.txt`, `ceiling.txt`, `sysinfo.txt`, `logs/`), and a `.tgz` of it. To print any results file as
@@ -117,14 +117,11 @@ The machine should be otherwise idle. Desktop applications that use the GPU or C
 
 Run `./run_matrix.sh <video>` (without baseline) and send back the `results-matrix-<host>-<time>.tgz` it prints.
 
-**NVIDIA:** TensorRT engines are specific to the GPU and TensorRT version: build the engine on the machine itself (Setup step 2).
+**NVIDIA:** TensorRT engines are specific to the GPU and TensorRT version: build the engine on the machine itself.
+`run_matrix.sh` does that if `models/yolov8m.engine` is missing; delete an engine copied from another machine.
 
-**Intel GPU (integrated or Arc), OpenVINO:** export the model with batch size 1 (see below), then
-`MODELS=arc ./run_matrix.sh <video>`:
-```bash
-cd benchmark/models
-../../.venv/bin/python -c "from ultralytics import YOLO; YOLO('yolov8m.pt').export(format='openvino', imgsz=(736,1280), dynamic=True, batch=1)"
-```
+**Intel GPU (integrated or Arc), OpenVINO:** `MODELS=arc ./run_matrix.sh <video>`. It exports the model with batch
+size 1 if `models/yolov8m_openvino_model` is missing (an older export with another batch size must be deleted first).
 If OpenVINO cannot use the GPU, it silently falls back to the CPU; the summary warns about that (column `device`).
 Prerequisites:
 - Intel's GPU compute runtime (Level Zero / OpenCL), and the user in the group `render`. OpenVINO must list an Intel
