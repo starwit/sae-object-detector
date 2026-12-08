@@ -6,7 +6,7 @@ import pytest
 
 from objectdetector.batch import BatchEntry
 from objectdetector.config import ObjectDetectorConfig
-from objectdetector.stage import Pipeline
+from objectdetector.pipeline import Pipeline
 
 
 @pytest.fixture(autouse=True)
