@@ -8,9 +8,11 @@ They run the real stage (`main.py`) against a private Valkey, feed it pre-encode
 | `bench.py` | Runs one scenario end to end (producer + detector + measurement) and prints/appends a JSON result |
 | `produce.py` | Load generator: publishes JPEG frames from a video to `videosource:streamN` |
 | `model_ceiling.py` | Raw model throughput without the pipeline (GPU-resident input, no pre/post-processing) |
-| `run_matrix.sh` | Runs all scenarios for the old code (baseline) and the current code |
+| `run_matrix.sh` | Runs all scenarios for the current code, and optionally the old code (baseline) |
+| `run_intel.sh` | Everything for an Intel GPU machine in one go (setup checks, exports, runs, results archive) |
 | `settings.bench.{trt,pt,pt16}.yaml` | Detector settings per model variant on the GPU (TensorRT engine, PyTorch fp32, PyTorch fp16) |
 | `settings.bench.{cpu,ov}.yaml` | Detector settings on the CPU (PyTorch, OpenVINO; export with `format='openvino', imgsz=(736,1280), dynamic=True`) |
+| `settings.bench.arc.yaml` | OpenVINO on an Intel GPU (`device: intel:gpu`, integrated or Arc) |
 
 ## Setup
 
@@ -55,7 +57,7 @@ One scenario:
 ```bash
 ../.venv/bin/python bench.py --name trt-B --settings settings.bench.trt.yaml --streams 8 --mode flat
 ```
-Useful options: `--code-dir` (run another checkout of the detector, e.g. a `git worktree` of an older commit),
+Useful options: `--video`, `--code-dir` (run another checkout of the detector, e.g. a `git worktree` of an older commit),
 `--max-batch-size`, `--warmup`/`--duration` (seconds), `--detector-env KEY=VALUE` (any setting, e.g.
 `--detector-env DECODE_WORKERS=2`), `--wrap` (command prefix for the detector, e.g. a profiler).
 
@@ -64,6 +66,8 @@ Before/after comparison of all scenarios (~20 minutes):
 git worktree add --detach /tmp/od-baseline <old commit>
 ./run_matrix.sh /tmp/od-baseline
 ```
+Without the baseline argument only the current code runs. The model variants come from `MODELS` (default `trt pt pt16`),
+e.g. `MODELS="ov cpu" ./run_matrix.sh`.
 
 Model ceiling (the most fps the full detector can reach):
 ```bash
@@ -86,7 +90,9 @@ Each run prints one JSON line and appends it to `results.jsonl`. All values cove
 | Field | Meaning |
 |---|---|
 | `fps` | Output frames per second over all streams |
-| `gpu_util` | Mean `nvidia-smi` utilization (share of time a kernel was running) |
+| `gpu_util` | Mean GPU utilization in %: `nvidia-smi` (share of time a kernel was running) or `intel_gpu_top` (busiest engine). Empty if neither works |
+| `gpu_util_source`, `host` | Where `gpu_util` came from, and the machine |
+| `openvino_device` | The device OpenVINO actually ran on (from the detector log). `intel:gpu` silently falls back to `AUTO` (usually the CPU) if the GPU is unusable, so check this |
 | `cpu_cores` | Detector CPU time (all threads, user + system) / wall time |
 | `cpu_ms_per_frame` | Detector CPU time per output frame (the efficiency metric) |
 | `lat_p50_ms`, `lat_p95_ms` | Time from frame creation in the producer until the output is read. Only meaningful in `realtime` mode; in `flat` mode it is dominated by the `--max-lag` frames waiting in Valkey |
@@ -97,6 +103,35 @@ Each run prints one JSON line and appends it to `results.jsonl`. All values cove
 | `det_per_frame`, `order_violations`, `lost` | Sanity checks: detections per frame, frames out of order within a stream, frames trimmed before they could be read |
 
 The machine should be otherwise idle. Desktop applications that use the GPU or CPU add noise of a few percent.
+
+## Other machines
+
+**NVIDIA:** TensorRT engines are specific to the GPU and TensorRT version: build the engine on the machine itself (Setup step 2).
+Then `./run_matrix.sh` (without baseline).
+
+**Intel GPU (integrated or Arc), OpenVINO:** run `./run_intel.sh [video]` and send back the `results-<host>-<time>.tgz` it
+prints. It checks the setup, starts and stops its own Valkey on 6390 (docker or `valkey-server`), exports the models,
+measures the model ceiling and a batch sweep, and writes a summary. `OD_QUICK=1 ./run_intel.sh` checks the setup in a
+few minutes first. Prerequisites:
+- Intel's GPU compute runtime (Level Zero / OpenCL), and the user in the group `render`. OpenVINO must list an Intel
+  `GPU` device; the script prints the devices it sees. OpenVINO also lists other vendors' OpenCL GPUs, but cannot use them.
+  - Install: Intel's [GPU driver docs](https://dgpu-docs.intel.com/driver/client/overview.html) (per distribution, also
+    for integrated GPUs) and OpenVINO's [GPU configuration](https://docs.openvino.ai/2025/get-started/install-openvino/configurations/configurations-intel-gpu.html).
+    On recent Ubuntu the distribution packages are usually enough, e.g.
+    `sudo apt install intel-opencl-icd libze1 libze-intel-gpu1 clinfo` (names differ between releases; older ones have
+    `intel-level-zero-gpu` instead of `libze-intel-gpu1`). Arc B-series and Lunar Lake and newer need a recent runtime, so
+    prefer Intel's repository on older distributions.
+  - Group: `sudo usermod -aG render $USER`, then log in again.
+  - Check: `clinfo -l` should list an Intel GPU, and
+    `../.venv/bin/python -c "import openvino as ov; print(ov.Core().available_devices)"` should contain `GPU`.
+- For `gpu_util`: `intel_gpu_top` (package `intel-gpu-tools`). It needs root or `CAP_PERFMON`
+  (`sudo setcap cap_perfmon=ep $(command -v intel_gpu_top)`); with the `xe` kernel driver (newer Arc), it needs a recent
+  version. Without it, `gpu_util` stays empty; fps and CPU are measured anyway. With several Intel GPUs it reports the first.
+- The export decides how ultralytics batches: exported with `batch=1` (and `dynamic=True`), a batch runs as one request
+  (LATENCY mode); exported with `batch=8`, each image of a batch runs as its own async request (CUMULATIVE_THROUGHPUT).
+  The script exports and measures both (`models/yolov8m_b{1,8}_openvino_model`; ultralytics always writes
+  `yolov8m_openvino_model`, so the script renames it). The default `max_batch_size` of 8 is unverified on Intel GPUs,
+  hence the batch sweep.
 
 ## Results
 

@@ -19,3 +19,4 @@ requirements.txt
 benchmark/models
 benchmark/logs
 benchmark/results.jsonl
+benchmark/results-*

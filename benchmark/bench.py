@@ -15,7 +15,9 @@ Starts the producer and the detector (from --code-dir, with --settings), waits f
 import argparse
 import json
 import os
+import shutil
 import signal
+import socket
 import statistics
 import subprocess
 import sys
@@ -88,22 +90,73 @@ class OutputReader(threading.Thread):
         return recs, added
 
 
+def parse_intel_gpu_top(stream):
+    """Yield the utilization (busiest engine, %) of each sample in `intel_gpu_top -J` output.
+
+    The output is one JSON array that grows over time, so samples are decoded one object at a time. Taking the busiest
+    engine covers integrated and discrete Arc GPUs, whose engines are named differently (Render/3D, Compute, ...).
+    """
+    decoder = json.JSONDecoder()
+    buffer = ''
+    for chunk in stream:
+        buffer += chunk
+        while True:
+            buffer = buffer.lstrip(' \t\r\n[,')
+            try:
+                sample, end = decoder.raw_decode(buffer)
+            except json.JSONDecodeError:
+                break  # incomplete object, wait for more output
+            buffer = buffer[end:]
+            busy = [e.get('busy', 0.0) for e in sample.get('engines', {}).values()]
+            if busy:
+                yield max(busy)
+
+
 class GpuSampler(threading.Thread):
+    """Samples GPU utilization with whatever tool is available: nvidia-smi or intel_gpu_top (else nothing)."""
+
     def __init__(self):
         super().__init__(daemon=True)
         self.values = []
-        self.proc = subprocess.Popen(['nvidia-smi', '--query-gpu=utilization.gpu', '--format=csv,noheader,nounits', '-lms', '200'],
-                                     stdout=subprocess.PIPE, text=True)
+        self.proc = None
+        self.source = None
+        if shutil.which('nvidia-smi'):
+            self.source = 'nvidia-smi'
+            cmd = ['nvidia-smi', '--query-gpu=utilization.gpu', '--format=csv,noheader,nounits', '-lms', '200']
+        elif shutil.which('intel_gpu_top'):
+            self.source = 'intel_gpu_top'
+            cmd = ['intel_gpu_top', '-J', '-s', '200']
+        else:
+            print('No nvidia-smi or intel_gpu_top found, GPU utilization is not measured', flush=True)
+            return
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
 
     def run(self):
-        for line in self.proc.stdout:
-            try:
-                self.values.append(float(line.strip()))
-            except ValueError:
-                pass
+        if self.proc is None:
+            return
+        if self.source == 'nvidia-smi':
+            for line in self.proc.stdout:
+                try:
+                    self.values.append(float(line.strip()))
+                except ValueError:
+                    pass
+        else:
+            self.values.extend(parse_intel_gpu_top(self.proc.stdout))  # yields per sample as lines arrive
 
     def close(self):
-        self.proc.terminate()
+        if self.proc is not None:
+            self.proc.terminate()
+        if self.source and not self.values:
+            print(f'{self.source} delivered no samples (missing permissions?), GPU utilization is not measured', flush=True)
+
+
+def openvino_device(detector_log: Path):
+    """The device OpenVINO really runs on, from AutoBackend's log line. AutoBackend silently falls back to
+    'AUTO' (which may pick the CPU) if the requested device is not available."""
+    for line in detector_log.read_text(errors='replace').splitlines():
+        if 'Using OpenVINO' in line and ' on ' in line:
+            return line.rsplit(' on ', 1)[1].strip().rstrip('.')
+    return None
 
 
 def ctx_switches(pid):
@@ -175,6 +228,7 @@ def main():
     p.add_argument('--code-dir', default=str(HERE.parent), help='Directory containing main.py of the detector to test')
     p.add_argument('--host', default='localhost')
     p.add_argument('--port', type=int, default=6390)
+    p.add_argument('--video', default=None, help='Video for the producer (default: see produce.py)')
     p.add_argument('--streams', type=int, default=1)
     p.add_argument('--mode', choices=['realtime', 'flat', 'visionlib'], default='flat')
     p.add_argument('--fps', type=float, default=10)
@@ -199,7 +253,7 @@ def main():
 
     producer = subprocess.Popen([sys.executable, str(HERE / 'produce.py'), '--host', args.host, '--port', str(args.port),
                                  '--streams', str(args.streams), '--mode', args.mode, '--fps', str(args.fps),
-                                 '--max-lag', str(args.max_lag)],
+                                 '--max-lag', str(args.max_lag)] + (['--video', args.video] if args.video else []),
                                 stdout=open(log_dir / f'{args.name}.producer.log', 'w'), stderr=subprocess.STDOUT)
     # Let the producer pre-encode and create the streams/groups before the detector joins
     while b'Producing' not in (log_dir / f'{args.name}.producer.log').read_bytes():
@@ -275,11 +329,14 @@ def main():
         latencies = [r[3] - r[2] for r in recs]
         result = {
             'name': args.name,
+            'host': socket.gethostname(),
             'mode': args.mode,
             'streams': args.streams,
             'fps_in': args.fps if args.mode == 'realtime' else None,
             'fps': round(added / wall, 1),
             'gpu_util': round(statistics.mean(gpu.values), 1) if gpu.values else None,
+            'gpu_util_source': gpu.source if gpu.values else None,
+            'openvino_device': openvino_device(log_dir / f'{args.name}.detector.log'),
             'cpu_cores': round(cpu_s / wall, 2),
             'cpu_ms_per_frame': round(cpu_s * 1000 / n, 2),
             'lat_p50_ms': round(pct(latencies, 50), 1) if latencies else None,

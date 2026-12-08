@@ -1,7 +1,7 @@
 """Measure the raw model throughput (GPU-resident input, no pre/post-processing, no NMS).
 
 This is the upper bound the full detector can reach on a given GPU ("GPU saturated").
-Usage: python model_ceiling.py models/yolov8m.engine [--fp16] [--height 736 --width 1280]
+Usage: python model_ceiling.py models/yolov8m.engine [--fp16] [--height 736 --width 1280] [--device intel:gpu]
 """
 import argparse
 import json
@@ -20,13 +20,15 @@ def main():
     p.add_argument('--batches', default='1,2,4,8')
     p.add_argument('--iters', type=int, default=50)
     p.add_argument('--cudnn-benchmark', action='store_true')
-    p.add_argument('--device', default='cuda', help='cuda or cpu')
+    p.add_argument('--device', default='cuda', help='cuda, cpu, or intel:gpu / intel:cpu (OpenVINO models)')
     args = p.parse_args()
 
     torch.backends.cudnn.benchmark = args.cudnn_benchmark
-    device = torch.device(args.device)
+    # For OpenVINO, AutoBackend takes the 'intel:*' string and the input stays a CPU tensor
+    intel = args.device.startswith('intel:')
+    device = torch.device('cpu') if intel else torch.device(args.device)
     sync = torch.cuda.synchronize if device.type == 'cuda' else (lambda: None)
-    model = AutoBackend(args.weights, device, fp16=args.fp16)
+    model = AutoBackend(args.weights, args.device if intel else device, fp16=args.fp16)
     dtype = torch.half if model.fp16 and device.type == 'cuda' else torch.float
 
     results = {}
