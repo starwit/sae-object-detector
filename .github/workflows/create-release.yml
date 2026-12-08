@@ -25,7 +25,7 @@ jobs:
     name: create new release
     runs-on: [self-hosted, linux, X64]
     container:
-      image: starwitorg/debian-packaging:0.0.3
+      image: starwitorg/base-python-image:3.13.1-py3.13-ptr2.1.5
       volumes:
         - /home/githubrunner/.cache/pypoetry:/root/.cache/pypoetry
 

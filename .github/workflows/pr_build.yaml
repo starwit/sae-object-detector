@@ -10,7 +10,7 @@ jobs:
     name: PR Build with Poetry
     runs-on: [self-hosted, linux, X64]
     container:
-        image: starwitorg/base-python-image:3.13.0
+        image: starwitorg/base-python-image:3.13.1-py3.13-ptr2.1.5
         volumes:
             - /home/githubrunner/.cache/pypoetry:/root/.cache/pypoetry
     steps:
