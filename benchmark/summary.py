@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prints bench.py results (JSON lines) as a table.
 
-Usage: summary.py results.jsonl [--expect-gpu]   ('-' reads stdin)
+Usage: summary.py results.jsonl                  ('-' reads stdin)
        summary.py --short -                      one short line per result (progress output of the run_*.sh scripts)
 """
 import argparse
@@ -17,7 +17,6 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument('results')
     p.add_argument('--short', action='store_true')
-    p.add_argument('--expect-gpu', action='store_true', help='Warn about OpenVINO runs that did not run on a GPU')
     args = p.parse_args()
 
     try:
@@ -43,8 +42,8 @@ def main():
         print(f"{r['name']:{width}} {r['fps']:>6} {fmt(r['gpu_util']):>5} {r['cpu_cores']:>6} {r['cpu_ms_per_frame']:>9} "
               f"{fmt(r['stages'].get('avg_batch')):>6} {fmt(r['lat_p50_ms']):>8} {fmt(r['lat_p95_ms']):>8}"
               + (f"  {fmt(r.get('openvino_device'))}" if show_device else ''))
-        if args.expect_gpu and r.get('openvino_device') and 'GPU' not in r['openvino_device']:
-            print('   ^ WARNING: OpenVINO did not run on the GPU')
+        if str(r.get('device')).startswith('intel:gpu') and r.get('openvino_device') and 'GPU' not in r['openvino_device']:
+            print('   ^ WARNING: OpenVINO did not run on the GPU (fell back to AUTO), check the Intel GPU runtime')
 
 
 if __name__ == '__main__':

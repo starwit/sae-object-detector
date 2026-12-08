@@ -271,7 +271,8 @@ def main():
         'LOG_LEVEL': 'INFO',
     })
     # Weights paths in the bench settings are relative to benchmark/ (the detector runs in --code-dir)
-    weights = yaml.safe_load(Path(args.settings).read_text())['model']['weights_path']
+    model_settings = yaml.safe_load(Path(args.settings).read_text())['model']
+    weights = model_settings['weights_path']
     if not Path(weights).is_absolute():
         env['MODEL__WEIGHTS_PATH'] = str(HERE / weights)
     if args.max_batch_size is not None:
@@ -279,6 +280,7 @@ def main():
     for kv in args.detector_env:
         k, v = kv.split('=', 1)
         env[k] = v
+    device = env.get('MODEL__DEVICE', model_settings.get('device'))
     detector = subprocess.Popen(args.wrap.split() + [sys.executable, 'main.py'], cwd=args.code_dir, env=env,
                                 stdout=open(log_dir / f'{args.name}.detector.log', 'w'), stderr=subprocess.STDOUT)
     dproc = psutil.Process(detector.pid)
@@ -336,6 +338,7 @@ def main():
             'fps': round(added / wall, 1),
             'gpu_util': round(statistics.mean(gpu.values), 1) if gpu.values else None,
             'gpu_util_source': gpu.source if gpu.values else None,
+            'device': device,
             'openvino_device': openvino_device(log_dir / f'{args.name}.detector.log'),
             'cpu_cores': round(cpu_s / wall, 2),
             'cpu_ms_per_frame': round(cpu_s * 1000 / n, 2),

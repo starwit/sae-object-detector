@@ -4,8 +4,8 @@
 #
 # Usage (from anywhere): [MODELS="trt pt pt16"] benchmark/run_matrix.sh <video> [baseline code dir]
 #   MODELS selects the settings.bench.<model>.yaml variants (default: the NVIDIA variants "trt pt pt16",
-#   e.g. MODELS="arc ov cpu" on an Intel machine)
-# Result: benchmark/results-matrix-<host>-<time>.jsonl and a summary table
+#   e.g. MODELS="arc" on an Intel GPU, MODELS="ov cpu" on the CPU). Their models must exist in benchmark/models.
+# Result: benchmark/results-matrix-<host>-<time>/ (results, summary, model ceiling, system info, logs) and a .tgz of it
 set -euo pipefail
 cd "$(dirname "$0")"
 source common.sh
@@ -15,11 +15,15 @@ USAGE="Usage: $0 <video> [baseline code dir]"
 VIDEO=$(realpath "$1" 2>/dev/null || echo "$1")
 BASELINE=${2:+$(realpath "$2")}
 MODELS=${MODELS:-trt pt pt16}
-RESULTS=results-matrix-$(hostname)-$(date +%Y%m%d-%H%M).jsonl
+OUT=results-matrix-$(hostname)-$(date +%Y%m%d-%H%M)
 
 check_basics "$VIDEO"
 [ -z "$BASELINE" ] || [ -f "$BASELINE/main.py" ] || die "No main.py in baseline dir '$BASELINE'"
-for model in $MODELS; do [ -f settings.bench.$model.yaml ] || die "No settings.bench.$model.yaml"; done
+for model in $MODELS; do
+    [ -f settings.bench.$model.yaml ] || die "No settings.bench.$model.yaml"
+    weights=$($PY -c "import yaml; print(yaml.safe_load(open('settings.bench.$model.yaml'))['model']['weights_path'])")
+    [ -e "$weights" ] || die "Model '$weights' for '$model' not found (see Setup in README.md)"
+done
 
 # Plan all runs first, so progress can be shown as [i/n]
 RUNS=()  # entries: name|code dir|settings|streams|mode|fps|description
@@ -36,6 +40,24 @@ for code in baseline new; do
     done
 done
 
+mkdir -p "$OUT/logs"
+write_sysinfo "$OUT/sysinfo.txt"
+
+echo "== Model ceiling (raw model speed, no pipeline)"
+for model in $MODELS; do
+    s=settings.bench.$model.yaml
+    device=$($PY -c "import yaml; print(yaml.safe_load(open('$s'))['model'].get('device', 'cuda'))")
+    # The CPU does ~3 fps: batch 1 only, few iterations
+    if [ "$device" = cpu ]; then ceil=(--batches 1 --iters 5); else ceil=(--batches 1,2,4,8 --iters 30); fi
+    echo "### $model" >> "$OUT/ceiling.txt"
+    if out=$($PY model_ceiling.py --settings "$s" "${ceil[@]}" 2>&1); then
+        echo "$out" | grep '^batch' | sed "s/^/   $model: /"
+    else
+        echo "   $model: FAILED, see $OUT/ceiling.txt"
+    fi
+    echo "$out" >> "$OUT/ceiling.txt"
+done
+
 start_valkey
 echo "== ${#RUNS[@]} runs, ~$(( ${#RUNS[@]} * 3 / 2 )) minutes (models: $MODELS${BASELINE:+, baseline: $BASELINE})"
 i=0
@@ -44,9 +66,13 @@ for run in "${RUNS[@]}"; do
     i=$((i + 1))
     echo "-- [$i/${#RUNS[@]}] $name: $description"
     bench_quiet "$name" --name "$name" --code-dir "$dir" --settings "$settings" --streams "$streams" --mode "$mode" \
-        --fps "$fps" --video "$VIDEO" --warmup 15 --duration 30 --results "$RESULTS"
+        --fps "$fps" --video "$VIDEO" --warmup 15 --duration 30 --results "$OUT/results.jsonl"
+    cp logs/"$name".*.log "$OUT/logs/" 2>/dev/null || true
 done
 
 echo
-echo "== Summary ($RESULTS)"
-$PY summary.py "$RESULTS" | tee "${RESULTS%.jsonl}.txt"
+echo "== Summary"
+$PY summary.py "$OUT/results.jsonl" | tee "$OUT/summary.txt"
+tar czf "$OUT.tgz" "$OUT"
+echo
+echo "Results: $(realpath "$OUT") (packed: $OUT.tgz)"

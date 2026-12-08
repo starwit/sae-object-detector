@@ -51,3 +51,32 @@ bench_quiet() { # label bench.py args...
         echo "   FAILED: $label ($out), see logs/"
     fi
 }
+
+# Hardware and software versions, so results from other machines can be compared
+write_sysinfo() { # file
+    {
+        echo "## host";     hostname; uname -r
+        echo "## cpu";      lscpu | grep -v -E '^(Flags|Vulnerability)'
+        echo "## memory";   head -1 /proc/meminfo
+        echo "## gpu";      (command -v lspci >/dev/null && lspci -k | grep -A3 -E 'VGA|Display|3D') || echo "lspci not available"
+        if command -v nvidia-smi >/dev/null; then
+            echo "## nvidia"; nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
+        fi
+        echo "## openvino"; $PY -c "
+import openvino as ov
+core = ov.Core()
+print(ov.__version__)
+for d in core.available_devices:
+    print(d, core.get_property(d, 'FULL_DEVICE_NAME'))
+" 2>&1 | tail -5
+        echo "## versions"; $PY -c "
+import importlib.metadata as m
+for p in ('torch', 'torchvision', 'ultralytics', 'openvino', 'tensorrt-cu12'):
+    try:
+        print(p, m.version(p))
+    except m.PackageNotFoundError:
+        print(p, 'not installed')
+" 2>&1
+        echo "## code";     git -C .. rev-parse --short HEAD 2>/dev/null || echo unknown
+    } > "$1" 2>&1
+}

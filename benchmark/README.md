@@ -8,10 +8,9 @@ They run the real stage (`main.py`) against a private Valkey, feed it pre-encode
 | `bench.py` | Runs one scenario end to end (producer + detector + measurement) and prints/appends a JSON result |
 | `produce.py` | Load generator: publishes JPEG frames from a video to `videosource:streamN` |
 | `model_ceiling.py` | Raw model throughput without the pipeline (GPU-resident input, no pre/post-processing) |
-| `run_matrix.sh` | Runs all scenarios for the current code, and optionally the old code (baseline) |
-| `run_intel.sh` | Everything for an Intel GPU machine in one go (setup checks, exports, runs, results archive) |
+| `run_matrix.sh` | Model ceiling plus all scenarios for the current code, and optionally the old code (baseline); packs everything into one results folder |
 | `summary.py` | Prints a results file (JSON lines) as a table |
-| `common.sh` | Shared helpers of the `run_*.sh` scripts (pre-flight checks, private Valkey, progress output) |
+| `common.sh` | Helpers of `run_matrix.sh` (pre-flight checks, private Valkey, progress output, system info) |
 | `settings.bench.{trt,pt,pt16}.yaml` | Detector settings per model variant on the GPU (TensorRT engine, PyTorch fp32, PyTorch fp16) |
 | `settings.bench.{cpu,ov}.yaml` | Detector settings on the CPU (PyTorch, OpenVINO; export with `format='openvino', imgsz=(736,1280), dynamic=True`) |
 | `settings.bench.arc.yaml` | OpenVINO on an Intel GPU (`device: intel:gpu`, integrated or Arc) |
@@ -71,13 +70,15 @@ git worktree add --detach /tmp/od-baseline <old commit>
 ./run_matrix.sh traffic.mp4 /tmp/od-baseline
 ```
 Without the baseline directory only the current code runs. The model variants come from `MODELS` (default `trt pt pt16`),
-e.g. `MODELS="ov cpu" ./run_matrix.sh traffic.mp4`. The script starts and stops its own Valkey on port 6390 (docker or
-`valkey-server`; it aborts if the port is taken), prints a short line per run, and ends with a summary table. The results
-go to `results-matrix-<host>-<time>.jsonl`, the table to the `.txt` next to it. To print any results file as a table:
-`../.venv/bin/python summary.py results.jsonl`.
+e.g. `MODELS="ov cpu" ./run_matrix.sh traffic.mp4`. The script checks that the models exist, measures the model ceiling
+of each variant, starts and stops its own Valkey on port 6390 (docker or `valkey-server`; it aborts if the port is taken),
+prints a short line per run, and ends with a summary table. Everything goes to `results-matrix-<host>-<time>/`
+(`results.jsonl`, `summary.txt`, `ceiling.txt`, `sysinfo.txt`, `logs/`), and a `.tgz` of it. To print any results file as
+a table: `../.venv/bin/python summary.py results.jsonl`.
 
-Model ceiling (the most fps the full detector can reach):
+Model ceiling (the most fps the full detector can reach; `--settings` takes weights, device, fp16 and size from bench settings):
 ```bash
+../.venv/bin/python model_ceiling.py --settings settings.bench.arc.yaml
 ../.venv/bin/python model_ceiling.py models/yolov8m.engine
 ../.venv/bin/python model_ceiling.py models/yolov8m.pt --fp16
 ```
@@ -99,6 +100,7 @@ Each run prints one JSON line and appends it to `results.jsonl`. All values cove
 | `fps` | Output frames per second over all streams |
 | `gpu_util` | Mean GPU utilization in %: `nvidia-smi` (share of time a kernel was running) or `intel_gpu_top` (busiest engine). Empty if neither works |
 | `gpu_util_source`, `host` | Where `gpu_util` came from, and the machine |
+| `device` | The configured `model.device` |
 | `openvino_device` | The device OpenVINO actually ran on (from the detector log). `intel:gpu` silently falls back to `AUTO` (usually the CPU) if the GPU is unusable, so check this |
 | `cpu_cores` | Detector CPU time (all threads, user + system) / wall time |
 | `cpu_ms_per_frame` | Detector CPU time per output frame (the efficiency metric) |
@@ -113,13 +115,18 @@ The machine should be otherwise idle. Desktop applications that use the GPU or C
 
 ## Other machines
 
-**NVIDIA:** TensorRT engines are specific to the GPU and TensorRT version: build the engine on the machine itself (Setup step 2).
-Then `./run_matrix.sh <video>` (without baseline).
+Run `./run_matrix.sh <video>` (without baseline) and send back the `results-matrix-<host>-<time>.tgz` it prints.
 
-**Intel GPU (integrated or Arc), OpenVINO:** run `./run_intel.sh <video>` and send back the `results-<host>-<time>.tgz` it
-prints. It checks the setup, starts and stops its own Valkey on 6390 (docker or `valkey-server`), exports the models,
-measures the model ceiling and a batch sweep, and writes a summary. `OD_QUICK=1 ./run_intel.sh <video>` checks the setup in a
-few minutes first. Prerequisites:
+**NVIDIA:** TensorRT engines are specific to the GPU and TensorRT version: build the engine on the machine itself (Setup step 2).
+
+**Intel GPU (integrated or Arc), OpenVINO:** export the model with batch size 1 (see below), then
+`MODELS=arc ./run_matrix.sh <video>`:
+```bash
+cd benchmark/models
+../../.venv/bin/python -c "from ultralytics import YOLO; YOLO('yolov8m.pt').export(format='openvino', imgsz=(736,1280), dynamic=True, batch=1)"
+```
+If OpenVINO cannot use the GPU, it silently falls back to the CPU; the summary warns about that (column `device`).
+Prerequisites:
 - Intel's GPU compute runtime (Level Zero / OpenCL), and the user in the group `render`. OpenVINO must list an Intel
   `GPU` device; the script prints the devices it sees. OpenVINO also lists other vendors' OpenCL GPUs, but cannot use them.
   - Install: Intel's [GPU driver docs](https://dgpu-docs.intel.com/driver/client/overview.html) (per distribution, also
@@ -136,9 +143,8 @@ few minutes first. Prerequisites:
   version. Without it, `gpu_util` stays empty; fps and CPU are measured anyway. With several Intel GPUs it reports the first.
 - The export decides how ultralytics batches: exported with `batch=1` (and `dynamic=True`), a batch runs as one request
   (LATENCY mode); exported with `batch=8`, each image of a batch runs as its own async request (CUMULATIVE_THROUGHPUT).
-  The script exports and measures both (`models/yolov8m_b{1,8}_openvino_model`; ultralytics always writes
-  `yolov8m_openvino_model`, so the script renames it). The `batch=1` export is clearly better, and the default
-  `max_batch_size` of 8 fits; see the results below.
+  The `batch=1` export is clearly better, and the default `max_batch_size` of 8 fits; see the results below. To compare
+  exports or batch sizes, run `bench.py` with `--detector-env MODEL__WEIGHTS_PATH=<abs path>` and `--max-batch-size`.
 
 ## Results
 
@@ -205,7 +211,7 @@ percent slower: the decode threads compete with torch's threads for the cores). 
 
 ### Intel GPU (`device: intel:gpu`, OpenVINO)
 
-Measured 2026-12-08 with `run_intel.sh` on a Core Ultra 5 225H (14 cores) with integrated Arc 140T graphics (i915 driver),
+Measured 2026-12-08 on a Core Ultra 5 225H (14 cores) with integrated Arc 140T graphics (i915 driver),
 OpenVINO 2025.4.1, yolov8m 736x1280 (fp32 export, the GPU plugin computes in fp16). Everything ran on `GPU.0`.
 
 **Model ceiling** (fps at batch 1 / 4 / 8): `batch=1` export 30 / 36 / 37, `batch=8` export 30 / 30 / 30. With the
