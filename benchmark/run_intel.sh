@@ -65,7 +65,7 @@ cleanup() {
 }
 trap cleanup EXIT
 if docker info >/dev/null 2>&1; then
-    docker run -d --rm --name od-bench-valkey -p $PORT:6379 valkey/valkey:8 >/dev/null
+    docker run -d --rm --name od-bench-valkey -p $PORT:6379 valkey/valkey:8 valkey-server --save '' --appendonly no >/dev/null
 elif command -v valkey-server >/dev/null; then
     valkey-server --port $PORT --save '' --appendonly no >/dev/null &
     VALKEY_PID=$!

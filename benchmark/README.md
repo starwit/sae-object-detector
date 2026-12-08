@@ -19,7 +19,7 @@ They run the real stage (`main.py`) against a private Valkey, feed it pre-encode
 1. Start a **private** Valkey on port 6390. Do not use a Valkey that other components use: `bench.py` flushes it before
    every run (and refuses to run against port 6379).
    ```bash
-   docker run -d --rm --name od-bench-valkey -p 6390:6379 valkey/valkey:8
+   docker run -d --rm --name od-bench-valkey -p 6390:6379 valkey/valkey:8 valkey-server --save "" --appendonly no
    ```
 2. Put the models into `benchmark/models/` (git-ignored). The settings expect yolov8m with an input of 736x1280:
    ```bash

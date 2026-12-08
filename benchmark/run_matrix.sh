@@ -3,7 +3,7 @@
 # Usage: [MODELS="trt pt pt16"] ./run_matrix.sh [baseline code dir]
 #   MODELS selects the settings.bench.<model>.yaml variants (default: the NVIDIA variants "trt pt pt16",
 #   e.g. MODELS="arc ov cpu" on an Intel machine)
-# Requires a private Valkey on port 6390: docker run -d --rm --name od-bench-valkey -p 6390:6379 valkey/valkey:8
+# Requires a private Valkey on port 6390: docker run -d --rm --name od-bench-valkey -p 6390:6379 valkey/valkey:8 valkey-server --save "" --appendonly no
 set -u
 BASELINE=${1:-}
 MODELS=${MODELS:-trt pt pt16}
