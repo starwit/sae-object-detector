@@ -121,7 +121,7 @@ def main():
     p.add_argument('--host', default='localhost')
     p.add_argument('--port', type=int, default=6390)
     p.add_argument('--prefix', default='videosource')
-    p.add_argument('--video', default='/home/florian/Videos/WOB_counter.mp4')
+    p.add_argument('--video', required=True, help='Any traffic video')
     p.add_argument('--frames', type=int, default=300, help='Number of distinct frames to pre-encode (looped)')
     p.add_argument('--skip', type=int, default=2, help='Use every n-th video frame')
     p.add_argument('--width', type=int, default=1280)

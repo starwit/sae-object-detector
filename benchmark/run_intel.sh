@@ -1,8 +1,8 @@
 #!/bin/bash
 # Benchmarks the object detector with OpenVINO on an Intel GPU (integrated or discrete Arc) and packs the results.
 #
-# Usage (from anywhere): benchmark/run_intel.sh [video]
-#   video              traffic video to feed (default: ~/Videos/WOB_counter.mp4)
+# Usage (from anywhere): benchmark/run_intel.sh <video>
+#   video              any traffic video to feed
 #   OD_QUICK=1         short runs, batch 1 and 8 only: checks the setup in a few minutes
 #   OD_ALLOW_NO_GPU=1  continue even if OpenVINO finds no GPU (then OpenVINO runs on the CPU; for testing the script)
 #
@@ -13,7 +13,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 PY="$(cd .. && pwd)/.venv/bin/python"  # not realpath: that resolves the venv symlink to the system python
-VIDEO=$(realpath "${1:-$HOME/Videos/WOB_counter.mp4}" 2>/dev/null || echo "${1:-$HOME/Videos/WOB_counter.mp4}")
+[ $# -ge 1 ] || { echo "Usage: $0 <video>" >&2; exit 1; }
+VIDEO=$(realpath "$1" 2>/dev/null || echo "$1")
 PORT=6390
 QUICK=${OD_QUICK:-0}
 OUT=results-$(hostname)-$(date +%Y%m%d-%H%M)
@@ -22,7 +23,7 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 
 # ---------------------------------------------------------------- pre-flight
 [ -x "$PY" ] || die "No venv at .venv. Run 'poetry install' in the repository root first."
-[ -f "$VIDEO" ] || die "Video '$VIDEO' not found. Pass a traffic video as first argument."
+[ -f "$VIDEO" ] || die "Video '$VIDEO' not found."
 
 echo "== OpenVINO devices"
 $PY -c "

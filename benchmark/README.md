@@ -27,7 +27,7 @@ They run the real stage (`main.py`) against a private Valkey, feed it pre-encode
    ../../.venv/bin/python -c "from ultralytics import YOLO; YOLO('yolov8m.pt').export(format='engine', device=0, imgsz=(736,1280), dynamic=True, batch=8, half=True)"
    ```
    The engine export takes ~5 minutes. Don't run other GPU work meanwhile; TensorRT uses the free GPU memory for tactic selection.
-3. The producer reads frames from a video (`--video`, default `~/Videos/WOB_counter.mp4`). Any traffic video works; it
+3. The producer reads frames from a video (`--video`, required). Any traffic video works; it
    is scaled to 1280x720 and JPEG-encoded once at startup, so the producer itself stays cheap.
 
 All commands below run from `benchmark/` with the project venv (`../.venv/bin/python`).
@@ -55,19 +55,19 @@ Producer modes:
 
 One scenario:
 ```bash
-../.venv/bin/python bench.py --name trt-B --settings settings.bench.trt.yaml --streams 8 --mode flat
+../.venv/bin/python bench.py --name trt-B --settings settings.bench.trt.yaml --streams 8 --mode flat --video traffic.mp4
 ```
-Useful options: `--video`, `--code-dir` (run another checkout of the detector, e.g. a `git worktree` of an older commit),
+Useful options: `--code-dir` (run another checkout of the detector, e.g. a `git worktree` of an older commit),
 `--max-batch-size`, `--warmup`/`--duration` (seconds), `--detector-env KEY=VALUE` (any setting, e.g.
 `--detector-env DECODE_WORKERS=2`), `--wrap` (command prefix for the detector, e.g. a profiler).
 
 Before/after comparison of all scenarios (~20 minutes):
 ```bash
 git worktree add --detach /tmp/od-baseline <old commit>
-./run_matrix.sh /tmp/od-baseline
+./run_matrix.sh traffic.mp4 /tmp/od-baseline
 ```
-Without the baseline argument only the current code runs. The model variants come from `MODELS` (default `trt pt pt16`),
-e.g. `MODELS="ov cpu" ./run_matrix.sh`.
+Without the baseline directory only the current code runs. The model variants come from `MODELS` (default `trt pt pt16`),
+e.g. `MODELS="ov cpu" ./run_matrix.sh traffic.mp4`.
 
 Model ceiling (the most fps the full detector can reach):
 ```bash
@@ -77,7 +77,7 @@ Model ceiling (the most fps the full detector can reach):
 
 Profiling with py-spy (ptrace is usually restricted to child processes, so py-spy launches the detector):
 ```bash
-../.venv/bin/python bench.py --name prof --settings settings.bench.trt.yaml --streams 8 \
+../.venv/bin/python bench.py --name prof --settings settings.bench.trt.yaml --streams 8 --video traffic.mp4 \
   --wrap "py-spy record --native --threads --format raw -r 100 -o prof.txt --"
 ```
 py-spy only samples Python threads. CPU burnt in native thread pools (OpenMP, BLAS) shows up in `cpu_cores` and
@@ -107,11 +107,11 @@ The machine should be otherwise idle. Desktop applications that use the GPU or C
 ## Other machines
 
 **NVIDIA:** TensorRT engines are specific to the GPU and TensorRT version: build the engine on the machine itself (Setup step 2).
-Then `./run_matrix.sh` (without baseline).
+Then `./run_matrix.sh <video>` (without baseline).
 
-**Intel GPU (integrated or Arc), OpenVINO:** run `./run_intel.sh [video]` and send back the `results-<host>-<time>.tgz` it
+**Intel GPU (integrated or Arc), OpenVINO:** run `./run_intel.sh <video>` and send back the `results-<host>-<time>.tgz` it
 prints. It checks the setup, starts and stops its own Valkey on 6390 (docker or `valkey-server`), exports the models,
-measures the model ceiling and a batch sweep, and writes a summary. `OD_QUICK=1 ./run_intel.sh` checks the setup in a
+measures the model ceiling and a batch sweep, and writes a summary. `OD_QUICK=1 ./run_intel.sh <video>` checks the setup in a
 few minutes first. Prerequisites:
 - Intel's GPU compute runtime (Level Zero / OpenCL), and the user in the group `render`. OpenVINO must list an Intel
   `GPU` device; the script prints the devices it sees. OpenVINO also lists other vendors' OpenCL GPUs, but cannot use them.

@@ -228,7 +228,7 @@ def main():
     p.add_argument('--code-dir', default=str(HERE.parent), help='Directory containing main.py of the detector to test')
     p.add_argument('--host', default='localhost')
     p.add_argument('--port', type=int, default=6390)
-    p.add_argument('--video', default=None, help='Video for the producer (default: see produce.py)')
+    p.add_argument('--video', required=True, help='Video for the producer (any traffic video)')
     p.add_argument('--streams', type=int, default=1)
     p.add_argument('--mode', choices=['realtime', 'flat', 'visionlib'], default='flat')
     p.add_argument('--fps', type=float, default=10)
@@ -253,7 +253,7 @@ def main():
 
     producer = subprocess.Popen([sys.executable, str(HERE / 'produce.py'), '--host', args.host, '--port', str(args.port),
                                  '--streams', str(args.streams), '--mode', args.mode, '--fps', str(args.fps),
-                                 '--max-lag', str(args.max_lag)] + (['--video', args.video] if args.video else []),
+                                 '--max-lag', str(args.max_lag), '--video', args.video],
                                 stdout=open(log_dir / f'{args.name}.producer.log', 'w'), stderr=subprocess.STDOUT)
     # Let the producer pre-encode and create the streams/groups before the detector joins
     while b'Producing' not in (log_dir / f'{args.name}.producer.log').read_bytes():
