@@ -58,7 +58,7 @@ model.export(
     device=0,
     imgsz=(736,1280),
     dynamic=True,
-    batch=1,
+    batch=8,  # maximum batch size of the engine; the detector batches up to this
     half=True,
 )  # creates 'yolo11m.engine', usable on all Ampere+ GPUs
 ```
