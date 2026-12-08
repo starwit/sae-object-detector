@@ -38,8 +38,9 @@ def configure_threads(config: ObjectDetectorConfig) -> None:
     cv2.setNumThreads(0)
     cv2.ocl.setUseOpenCL(False)
 
-    if config.model.device.startswith('cuda') or str(config.model.weights_path).endswith('.engine'):
-        # torch only launches GPU work, a CPU thread pool would only spin
+    if config.model.device.startswith(('cuda', 'intel')) or str(config.model.weights_path).endswith('.engine'):
+        # torch only launches GPU work or (OpenVINO, which has its own threads) does light pre- and post-processing
+        # on the CPU; a CPU thread pool would mostly spin
         torch.set_num_threads(1)
     elif config.model.cpu_threads is not None:
         torch.set_num_threads(config.model.cpu_threads)

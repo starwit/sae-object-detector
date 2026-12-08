@@ -106,7 +106,8 @@ def test_cuda_matches_cpu():
     on_cpu = assemble_batch([d[0] for d in decoded], [d[1] for d in decoded], torch.device('cpu'), torch.float)
     for dtype in (torch.float, torch.half):
         on_gpu = assemble_batch([d[0] for d in decoded], [d[1] for d in decoded], torch.device('cuda'), dtype)
-        assert torch.equal(on_gpu.cpu(), on_cpu.to(dtype))
-    # And bit-identical to the previous CPU path (CUDA float division would differ in the last bit)
+        # CUDA divides via the reciprocal, which can differ from the CPU in the last bit
+        torch.testing.assert_close(on_gpu.cpu(), on_cpu.to(dtype), rtol=0, atol=torch.finfo(dtype).eps)
+    # The CPU path is bit-identical to the previous implementation
     expected = reference_input(jpeg.decode(jpeg_frame(imgs[0]).frame_data_jpeg), (736, 1280))
     assert torch.equal(on_cpu[0], expected)

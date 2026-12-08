@@ -91,19 +91,6 @@ def decode_frame(frame_proto, new_shape: Tuple[int, int], stride: int, pin: bool
     return None
 
 
-_lut_cache = {}
-
-
-def _normalization_lut(device: torch.device, dtype: torch.dtype) -> torch.Tensor:
-    """uint8 -> normalized value lookup table. Computed on the CPU, where float division is exact; CUDA divides by
-    multiplying with the reciprocal, which differs in the last bit for half of all values. With the table, the model
-    input is bit-identical on every device to the previous `torch.from_numpy(img).float() / 255.0`."""
-    key = (device, dtype)
-    if key not in _lut_cache:
-        _lut_cache[key] = (torch.arange(256, dtype=torch.uint8).float() / 255.0).to(dtype).to(device)
-    return _lut_cache[key]
-
-
 def assemble_batch(images: List[torch.Tensor], geometries: List[Letterbox], device: torch.device,
                    dtype: torch.dtype) -> torch.Tensor:
     """Build the normalized NCHW model input on `device` from decoded HWC RGB uint8 frames.
@@ -111,12 +98,12 @@ def assemble_batch(images: List[torch.Tensor], geometries: List[Letterbox], devi
     The batch is as large as the largest letterboxed frame. Each frame sits at its own letterbox offset (top/left),
     so its boxes can be mapped back with its own geometry. Extra space from mixed sizes goes to bottom/right.
     """
-    lut = _normalization_lut(device, dtype)
     batch_h = max(g.shape[0] for g in geometries)
     batch_w = max(g.shape[1] for g in geometries)
-    out = lut[PAD_VALUE].expand(len(images), 3, batch_h, batch_w).clone()
+    out = torch.full((len(images), 3, batch_h, batch_w), PAD_VALUE / 255.0, dtype=dtype, device=device)
     non_blocking = device.type == 'cuda'
     for i, (img, g) in enumerate(zip(images, geometries)):
-        dev_img = img.to(device, non_blocking=non_blocking)
-        out[i, :, g.top:g.top + g.inner_h, g.left:g.left + g.inner_w] = lut[dev_img.permute(2, 0, 1).int()]
+        region = out[i, :, g.top:g.top + g.inner_h, g.left:g.left + g.inner_w]
+        region.copy_(img.to(device, non_blocking=non_blocking).permute(2, 0, 1))
+        region.div_(255.0)
     return out
