@@ -18,8 +18,8 @@ This component is part of the Starwit Awareness Engine (SAE). See umbrella repo 
 See [dev readme](doc/DEV_README.md) for build instructions.
 
 ## How it works
-The stage runs as a pipeline of threads (read, decode, inference, output), see [inference pipeline](doc/inference_pipeline.drawio)
-(open with draw.io / diagrams.net) for the threads, queues and where the bottlenecks are.
+The stage runs as a pipeline of threads (read, decode, inference, output), see [inference pipeline](doc/DEV_README.md#inference-pipeline)
+for the threads, queues and where the bottlenecks are.
 
 ## Model Development
 In order to detect objects a trained model is necessary. See [model development](doc/Model_Development.md) documentation for more details.
