@@ -12,8 +12,12 @@ env:
 
 jobs:
   build:
-    name: "Build and run docker image"
+    name: "Build and publish docker image (${{ matrix.variant }})"
     runs-on: [self-hosted, linux, X64]
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [cuda, openvino, cpu]
 
     steps:
     - name: checkout
@@ -46,20 +50,26 @@ jobs:
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@v3
 
-    - name: build and push docker
+    - name: Determine versions
       run: |
         echo "DOCKER_VERSION=$(cat pyproject.toml | grep "version" | head -1 | cut -d'=' -f2 | xargs echo -n)"  >> $GITHUB_ENV
+        # The Dockerfile's default (ARG CV_BASE_TAG=<version>-cuda) holds the base image version, only the variant suffix changes
+        CV_BASE_VERSION=$(sed -n 's/^ARG CV_BASE_TAG=\(.*\)-cuda$/\1/p' Dockerfile)
+        if [ -z "$CV_BASE_VERSION" ]; then echo "Cannot read the base image version from the Dockerfile"; exit 1; fi
+        echo "CV_BASE_TAG=${CV_BASE_VERSION}-${VARIANT}" >> "$GITHUB_ENV"
+      env:
+        VARIANT: ${{ matrix.variant }}
 
     - name: Build and push
       uses: docker/build-push-action@v5
       with:
         context: .
         file: ./Dockerfile
+        build-args: CV_BASE_TAG=${{ env.CV_BASE_TAG }}
         sbom: true
         provenance: mode=max
         push: true
-        cache-from: type=local,src=/home/githubrunner/.buildx-cache
-        cache-to: type=local,dest=/home/githubrunner/.buildx-cache        
-        tags: ${{ env.DOCKERHUB_ORG }}/${{ env.IMAGE_NAME }}:${{ env.DOCKER_VERSION }}-${{ github.run_number }}
-
-
+        # One cache dir per variant: the matrix jobs can run in parallel on the same host
+        cache-from: type=local,src=/home/githubrunner/.buildx-cache-${{ matrix.variant }}
+        cache-to: type=local,dest=/home/githubrunner/.buildx-cache-${{ matrix.variant }}
+        tags: ${{ env.DOCKERHUB_ORG }}/${{ env.IMAGE_NAME }}:${{ env.DOCKER_VERSION }}-${{ github.run_number }}-${{ matrix.variant }}

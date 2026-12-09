@@ -7,6 +7,25 @@ This component is part of the Starwit Awareness Engine (SAE). See umbrella repo 
 - Set environment variable `NVIDIA_TENSORRT_DISABLE_INTERNAL_PIP=True` (otherwise `tensorrt-*` installation will fail)
 - Run `poetry install`
 
+The dev group in `pyproject.toml` pins torch, torchvision, TensorRT, OpenVINO and Ultralytics to the versions in the Docker base image
+[sae-cv-base](https://github.com/starwit/sae-cv-base), so a local environment has all backends of the `cuda` variant plus OpenVINO.
+
+## Image variants
+The Docker image is published in one variant per target hardware, as `starwitorg/sae-object-detector:<version>-<variant>`
+(e.g. `5.0.0-cuda`). There is no tag without variant suffix from 5.0.0 on. Pick the variant that fits both the hardware and the model format:
+
+| Variant | Hardware / `model.device` | Model formats | Host requirements |
+| --- | --- | --- | --- |
+| `cuda` | Nvidia GPU (`cuda`, `cuda:0`, ...), also `cpu` | TensorRT `.engine`, `.pt` | Nvidia driver >= 570, NVIDIA Container Toolkit, `--gpus all` |
+| `openvino` | Intel GPU (`intel:gpu`), `intel:cpu`, `cpu` | OpenVINO, `.pt` (`.pt` only on `cpu`) | for Intel GPUs: `/dev/dri` passed into the container |
+| `cpu` | `cpu`, `intel:cpu` | OpenVINO, `.pt` | none |
+
+- `cuda` is by far the largest image (~10 GB). `openvino` and `cpu` contain a CPU-only PyTorch, so `cuda:*` devices do not work there.
+- `intel:*` devices need an OpenVINO model, see [model development](doc/Model_Development.md).
+- The detector stops with an error naming the variant it needs if model format or device do not fit the image
+  (Ultralytics' automatic installation of missing backends is disabled in the image).
+- All variants contain `yolov8n.pt` and `yolov8m.pt` in `/code`. Other models have to be mounted or installed from a weights image.
+
 ## GPU Requirements (Nvidia)
 - PyTorch is built against CUDA 12.8 (`cu128`). The host needs an Nvidia driver **>= 570**.
 - Supported GPU architectures: Turing (sm_75), Ampere (sm_80/86), Hopper (sm_90) and Blackwell (sm_100/120, e.g. RTX 50xx).
@@ -28,9 +47,12 @@ In order to detect objects a trained model is necessary. See [model development]
 
 The following Github Actions are available:
 
-* [PR build](.github/workflows/pr-build.yml): Builds python project for each pull request to main branch. `poetry install` and `poetry run pytest` are executed, to compile and test python code.
-* [Build and publish latest image](.github/workflows/build-publish-latest.yml): Manually executed action. Same like PR build. Additionally puts latest docker image to internal docker registry.
-* [Create release](.github/workflows/create-release.yml): Manually executed action. Creates a github release with tag, docker image in internal docker registry, helm chart in chartmuseum by using and incrementing the version in pyproject.toml. Poetry is updating to next version by using "patch, minor and major" keywords. If you want to change to non-incremental version, set version in directly in pyproject.toml and execute create release afterwards.
+* [PR build](.github/workflows/pr_build.yaml): Runs for each pull request to main branch. `poetry install` and `poetry run pytest` are executed, to compile and test python code.
+  Also builds the Docker image in all three variants (without pushing) and checks that `objectdetector` can be imported in each.
+* [Build and publish latest image](.github/workflows/build-publish-latest.yml): Manually executed action. Builds and pushes all three variants
+  to Docker Hub as `<version>-<run number>-<variant>`.
+* [Create release](.github/workflows/create-release.yml): Manually executed action. Creates a github release with tag and pushes the docker image
+  in all three variants (`<version>-<variant>`) to Docker Hub, by using and incrementing the version in pyproject.toml. Poetry is updating to next version by using "patch, minor and major" keywords. If you want to change to non-incremental version, set version in directly in pyproject.toml and execute create release afterwards.
 
 ## Dependabot Version Update
 
@@ -38,6 +60,14 @@ With [dependabot.yml](.github/dependabot.yml) a scheduled version update via Dep
 
 ## Changelog
 ### Unreleased
+- **Breaking:** the Docker image comes in three hardware variants, published as `<version>-cuda`, `<version>-openvino` and `<version>-cpu`
+  (see [image variants](#image-variants)); there is no plain `<version>` tag anymore. Existing deployments must add the variant suffix
+  to the image tag, and choose the variant that fits their model format and device
+- Update `sae-cv-base` to 1.0.0 (variants of the same libraries as 0.3.0: PyTorch 2.7.1, TensorRT 10.13.2.6, OpenVINO 2025.4.1, Ultralytics 8.3.191).
+  The `openvino` and `cpu` images are ~2 GB instead of ~13 GB
+- **Breaking:** the image only bundles `yolov8n.pt` and `yolov8m.pt` (no longer `yolov8s/l/x.pt`)
+- Clear startup errors when model format or device do not fit the image (TensorRT model without TensorRT, OpenVINO model without OpenVINO,
+  `cuda` device without CUDA). Ultralytics no longer tries to pip-install missing backends at runtime (`YOLO_AUTOINSTALL=false`)
 - Throughput: the stage now runs as a pipeline of threads (read, decode, inference, output), so the GPU works while the
   CPU decodes and serializes. With yolov8m at 1280x736 on an RTX 3070 this roughly triples throughput (TensorRT) at a
   fraction of the CPU time per frame; see [benchmark](benchmark/README.md)

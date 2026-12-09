@@ -32,3 +32,67 @@ jobs:
         run: |
           poetry config cache-dir /root/.cache/pypoetry
           bash -c "make test"
+
+  docker-build:
+    name: Docker build (${{ matrix.variant }})
+    runs-on: [self-hosted, linux, X64]
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [cuda, openvino, cpu]
+    env:
+      TEST_IMAGE: sae-object-detector:pr-${{ github.run_id }}-${{ matrix.variant }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Determine base image tag
+        run: |
+          # The Dockerfile's default (ARG CV_BASE_TAG=<version>-cuda) holds the base image version, only the variant suffix changes
+          CV_BASE_VERSION=$(sed -n 's/^ARG CV_BASE_TAG=\(.*\)-cuda$/\1/p' Dockerfile)
+          if [ -z "$CV_BASE_VERSION" ]; then echo "Cannot read the base image version from the Dockerfile"; exit 1; fi
+          echo "CV_BASE_TAG=${CV_BASE_VERSION}-${VARIANT}" >> "$GITHUB_ENV"
+        env:
+          VARIANT: ${{ matrix.variant }}
+
+      - name: Set up python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install and configure Poetry
+        uses: snok/install-poetry@v1
+        with:
+          version: '2.2.1'
+
+      - name: Export requirements
+        run: |
+          # @latest is required: on self-hosted runners the poetry config dir persists
+          # and may already declare the plugin, which makes a plain `self add` a no-op
+          # even though the freshly created poetry venv does not contain it.
+          poetry self add poetry-plugin-export@latest
+          poetry export -o requirements.txt --without-hashes
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          build-args: CV_BASE_TAG=${{ env.CV_BASE_TAG }}
+          push: false
+          load: true
+          # One cache dir per variant: the matrix jobs can run in parallel on the same host
+          cache-from: type=local,src=/home/githubrunner/.buildx-cache-${{ matrix.variant }}
+          cache-to: type=local,dest=/home/githubrunner/.buildx-cache-${{ matrix.variant }}
+          tags: ${{ env.TEST_IMAGE }}
+
+      - name: Smoke test
+        # Importing objectdetector loads torch, ultralytics, opencv and turbojpeg (catches missing system libraries)
+        run: docker run --rm --network none "$TEST_IMAGE" python -c "import objectdetector"
+
+      - name: Remove image
+        if: always()
+        run: docker rmi "$TEST_IMAGE" || true

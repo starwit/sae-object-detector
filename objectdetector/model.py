@@ -1,3 +1,4 @@
+import importlib.util
 from enum import Enum
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -77,6 +78,20 @@ class Model:
     def _check_configuration(self):
         if self._config.device.startswith('intel:') and self._model_type != ModelType.OPENVINO:
             raise ValueError(f'Only OpenVINO models are supported with `intel:*` device type')
+        # The docker image comes in hardware variants (cuda, openvino, cpu) that only contain some backends.
+        # Fail here with a clear message instead of letting ultralytics try to pip-install the missing backend.
+        if self._model_type == ModelType.TENSORRT and importlib.util.find_spec('tensorrt') is None:
+            raise ValueError('TensorRT models need the `tensorrt` package, which this environment lacks. '
+                             'Use the `cuda` variant of the docker image (or a `.pt` / OpenVINO model).')
+        if self._model_type == ModelType.OPENVINO and importlib.util.find_spec('openvino') is None:
+            raise ValueError('OpenVINO models need the `openvino` package, which this environment lacks. '
+                             'Use the `openvino` (Intel GPU) or `cpu` variant of the docker image (or a `.pt` model).')
+        if self._config.device.startswith('cuda') and not torch.cuda.is_available():
+            if torch.version.cuda is None:
+                raise ValueError(f'Device `{self._config.device}` needs CUDA, but this PyTorch build is CPU-only. '
+                                 'Use the `cuda` variant of the docker image, or device `cpu` / `intel:*`.')
+            raise ValueError(f'Device `{self._config.device}` needs CUDA, but no NVIDIA GPU is visible. '
+                             'Check the driver and that the container gets the GPU (e.g. `docker run --gpus all`).')
         
     def _get_device(self, device_str: str) -> torch.device | str:
         if self._model_type == ModelType.TENSORRT:
