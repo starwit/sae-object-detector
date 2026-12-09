@@ -11,7 +11,12 @@ __pycache__
 *.yaml
 !.github/workflows/*.yaml
 !settings.template.yaml
-target
 dist
 env.sh
 requirements.txt
+# Benchmark artifacts
+!benchmark/*.yaml
+benchmark/models
+benchmark/logs
+benchmark/results.jsonl
+benchmark/results-*

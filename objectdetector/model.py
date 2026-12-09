@@ -1,13 +1,13 @@
 from enum import Enum
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
-import numpy as np
 import torch
+# Importing torchvision makes ultralytics' non_max_suppression use torchvision.ops.nms (a single CUDA kernel)
+# instead of its pure-torch fallback, which loops in Python and syncs with the GPU for every kept box
+import torchvision  # noqa: F401
 import logging
-from numpy.typing import NDArray
 from prometheus_client import Summary
-from ultralytics.engine.results import Results
 from ultralytics.nn.autobackend import AutoBackend
 from ultralytics.utils.nms import non_max_suppression
 
@@ -15,7 +15,7 @@ from .config import ModelConfig, LogLevel
 
 logger = logging.getLogger(__name__)
 
-MODEL_DURATION = Summary('object_detector_model_duration', 'How long the model call takes (without NMS)')
+MODEL_DURATION = Summary('object_detector_model_duration', 'How long the model call takes until its GPU work is done (without NMS; includes the tail of the asynchronous input upload)')
 NMS_DURATION = Summary('object_detector_nms_duration', 'How long non-max suppression takes')
 
 # Source: https://github.com/ultralytics/ultralytics/blob/248405ab9221a56b2a13d28d7a56db4d9fdba2ae/ultralytics/nn/autobackend.py#L160
@@ -57,7 +57,7 @@ class Model:
         logger.info(f'Detected model type: {self._model_type.name}')
         self._check_weights_path(config.weights_path)
         self._check_configuration()
-        self._model = AutoBackend(str(config.weights_path), self._get_device(config.device), config.fp16)
+        self._model = AutoBackend(str(config.weights_path), self._get_device(config.device), fp16=config.fp16)
 
     def _determine_model_type(self, weights_path: Path) -> ModelType:
         model_type = AutoBackend._model_type(str(weights_path))
@@ -83,11 +83,15 @@ class Model:
             return torch.device(device_str)
         return device_str
 
-    def __call__(self, batch: NDArray) -> List[Results]:
-        input_tensor = self._create_input_tensor(batch)
-        
+    def __call__(self, input_tensor: torch.Tensor) -> List[torch.Tensor]:
+        """Run model and NMS on a prepared NCHW input tensor (on `self.device`, dtype `self.input_dtype`).
+        Returns one (n, 6) tensor [x1, y1, x2, y2, conf, cls] per image, on the model device."""
         with MODEL_DURATION.time():
             yolo_prediction = self._model(input_tensor)
+            # CUDA kernels run asynchronously: wait for them here, or their time is attributed to NMS (whose
+            # data-dependent indexing is the first sync). Costs no throughput, as NMS would block right after anyway.
+            if input_tensor.is_cuda:
+                torch.cuda.synchronize(input_tensor.device)
 
         with NMS_DURATION.time():
             predictions = non_max_suppression(
@@ -99,18 +103,32 @@ class Model:
             )
 
         return predictions
-    
-    def _create_input_tensor(self, batch: NDArray) -> torch.Tensor:
-        numpy_batch_ct = np.ascontiguousarray(batch)
-        batch_tensor = torch.from_numpy(numpy_batch_ct).float() / 255.0
 
-        # Currently, we cannot use torch.device('xpu') with Intel GPU. As soon as we've managed to enable xpu support for pytorch we can remove the condition
+    @property
+    def device(self) -> torch.device:
+        """The device the input tensor has to be on."""
+        # Currently, we cannot use torch.device('xpu') with Intel GPU. As soon as we've managed to enable xpu support for pytorch we can change this
         # We currently rely on Ultralytics intel support to move the tensor to the GPU internally
-        if self._model_type == ModelType.TENSORRT or self._config.device == 'cuda':
-            batch_tensor = batch_tensor.to(torch.device(self._config.device))
-            
-        return batch_tensor
-    
+        if self._model_type == ModelType.TENSORRT or self._config.device.startswith('cuda'):
+            return torch.device(self._config.device)
+        return torch.device('cpu')
+
+    @property
+    def input_dtype(self) -> torch.dtype:
+        """The dtype the model expects (AutoBackend detects it from the engine for TensorRT)."""
+        return torch.half if self._model.fp16 and self.device.type == 'cuda' else torch.float
+
+    @property
+    def max_batch_size(self) -> Optional[int]:
+        """The largest batch the model accepts, if it is limited (TensorRT engines), else None."""
+        if self._model_type != ModelType.TENSORRT:
+            return None
+        if self._model.dynamic and self._model.is_trt10:
+            # Maximum shape of the engine's optimization profile
+            return self._model.model.get_tensor_profile_shape('images', 0)[2][0]
+        # Static engine (or TensorRT < 10): the binding shape is fixed
+        return self._model.bindings['images'].shape[0]
+
     @property
     def stride(self) -> int:
         return self._model.stride

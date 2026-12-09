@@ -2,18 +2,18 @@ import logging
 import signal
 import threading
 
-from prometheus_client import Counter, Histogram, start_http_server
-from visionlib.pipeline import ValkeyConsumer, ValkeyPublisher
+from prometheus_client import start_http_server
+from visionlib.pipeline import ValkeyConsumer, ValkeyPipelinePublisher
 
-from .batch import batched
 from .config import ObjectDetectorConfig
 from .detector import Detector
+from .pipeline import Pipeline, configure_threads
 
 logger = logging.getLogger(__name__)
 
-REDIS_PUBLISH_DURATION = Histogram('object_detector_redis_publish_duration', 'The time it takes to push a message onto the Redis stream',
-                                   buckets=(0.0025, 0.005, 0.0075, 0.01, 0.025, 0.05, 0.075, 0.1, 0.15, 0.2, 0.25))
-FRAME_COUNTER = Counter('object_detector_frame_counter', 'How many frames have been consumed from the Redis input stream')
+# How long a blocking stream read may take before the reader re-checks whether it should stop
+READ_BLOCK_MS = 500
+
 
 def run_stage():
 
@@ -31,7 +31,10 @@ def run_stage():
     # Load config from settings.yaml / env vars
     CONFIG = ObjectDetectorConfig()
 
-    logger.setLevel(CONFIG.log_level.value)
+    # Applies to all loggers of this package that do not set their own level (e.g. objectdetector.pipeline)
+    logging.getLogger('objectdetector').setLevel(CONFIG.log_level.value)
+
+    configure_threads(CONFIG)
 
     logger.info(f'Starting prometheus metrics endpoint on port {CONFIG.prometheus_port}')
 
@@ -46,30 +49,12 @@ def run_stage():
 
     consume = ValkeyConsumer(CONFIG.redis.host, CONFIG.redis.port,
                              stream_keys=[f'{CONFIG.redis.input_stream_prefix}:{id}' for id in CONFIG.redis.stream_ids],
-                             block=int(CONFIG.max_batch_interval * 1000),
+                             block=READ_BLOCK_MS,
                              enable_backpressure=input_backpressure.enabled)
-    publish = ValkeyPublisher(CONFIG.redis.host, CONFIG.redis.port,
-                              enable_backpressure=output_backpressure.enabled,
-                              backpressure_threshold=output_backpressure.threshold,
-                              fail_open_timeout=output_backpressure.fail_open_timeout)
-    
+    publish = ValkeyPipelinePublisher(CONFIG.redis.host, CONFIG.redis.port,
+                                      enable_backpressure=output_backpressure.enabled,
+                                      backpressure_threshold=output_backpressure.threshold,
+                                      fail_open_timeout=output_backpressure.fail_open_timeout)
+
     with consume, publish:
-        for batch in batched(consume(), CONFIG.max_batch_size, CONFIG.max_batch_interval):
-            if stop_event.is_set():
-                break
-
-            if len(batch) == 0:
-                continue
-
-            FRAME_COUNTER.inc(len(batch))
-
-            output_batch = detector.get(batch)
-
-            if output_batch is None:
-                continue
-            
-            for entry in output_batch:
-                stream_id = entry.stream_key.split(':')[-1]
-                with REDIS_PUBLISH_DURATION.time():
-                    publish(f'{CONFIG.redis.output_stream_prefix}:{stream_id}', entry.proto_data)
-            
+        Pipeline(CONFIG, detector, consume, publish, stop_event).run()

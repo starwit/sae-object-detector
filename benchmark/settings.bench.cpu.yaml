@@ -1,0 +1,14 @@
+# Benchmark settings (PyTorch on the CPU). Stream ids, port and batch size are overridden by bench.py via env vars.
+log_level: INFO
+model:
+  weights_path: models/yolov8m.pt   # relative to benchmark/, resolved by bench.py
+  device: cpu
+  inference_size: [ 736, 1280 ]
+  classes: [ 0, 1, 2, 3, 5, 7 ]
+  confidence_threshold: 0.25
+redis:
+  host: localhost
+  port: 6390
+  stream_ids: [ stream1 ]
+  input_backpressure:
+    enabled: True

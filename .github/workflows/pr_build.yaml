@@ -10,7 +10,7 @@ jobs:
     name: PR Build with Poetry
     runs-on: [self-hosted, linux, X64]
     container:
-        image: starwitorg/base-python-image:3.13.0
+        image: starwitorg/base-python-image:3.13.1-py3.13-ptr2.1.5
         volumes:
             - /home/githubrunner/.cache/pypoetry:/root/.cache/pypoetry
     steps:
@@ -32,20 +32,3 @@ jobs:
         run: |
           poetry config cache-dir /root/.cache/pypoetry
           bash -c "make test"
-
-  apt-build:
-    name: package APT
-    runs-on: [self-hosted, linux, X64]
-    container:
-        image: starwitorg/debian-packaging:0.0.3
-        env:
-          PASSPHRASE: ${{ secrets.OSSRH_GPG_SECRET_KEY_PASSWORD_FLAT }}
-          GPG_KEY: ${{ secrets.OSSRH_GPG_SECRET_KEY_B64 }}
-    steps:
-      - name: checkout
-        uses: actions/checkout@v4
-      - name: build apt package
-        run: |
-            echo "Build APT package"
-            bash -c "poetry self add poetry-plugin-export; make build-deb"
-            echo "Finish building APT package"
