@@ -60,36 +60,26 @@ With [dependabot.yml](.github/dependabot.yml) a scheduled version update via Dep
 
 ## Changelog
 ### Unreleased
-- **Breaking:** the Docker image comes in three hardware variants, published as `<version>-cuda`, `<version>-openvino` and `<version>-cpu`
-  (see [image variants](#image-variants)); there is no plain `<version>` tag anymore. Existing deployments must add the variant suffix
-  to the image tag, and choose the variant that fits their model format and device
-- Update `sae-cv-base` to 1.0.0 (variants of the same libraries as 0.3.0: PyTorch 2.7.1, TensorRT 10.13.2.6, OpenVINO 2025.4.1, Ultralytics 8.3.191).
-  The `openvino` and `cpu` images are ~2 GB instead of ~13 GB
+- **Breaking:** the Docker image comes in three hardware variants, `<version>-cuda`, `<version>-openvino` and `<version>-cpu`
+  (see [image variants](#image-variants)); there is no plain `<version>` tag anymore. Add the suffix that fits your model
+  format and device to the image tag. The `openvino` and `cpu` images are much smaller (~2 GB instead of ~13 GB)
 - **Breaking:** the image only bundles `yolov8n.pt` and `yolov8m.pt` (no longer `yolov8s/l/x.pt`)
-- Clear startup errors when model format or device do not fit the image (TensorRT model without TensorRT, OpenVINO model without OpenVINO,
-  `cuda` device without CUDA). Ultralytics no longer tries to pip-install missing backends at runtime (`YOLO_AUTOINSTALL=false`)
-- Throughput: the stage now runs as a pipeline of threads (read, decode, inference, output), so the GPU works while the
-  CPU decodes and serializes. With yolov8m at 1280x736 on an RTX 3070 this roughly triples throughput (TensorRT) at a
-  fraction of the CPU time per frame; see [benchmark](benchmark/README.md)
-- Normalization and letterbox padding run on the inference device; input frames are transferred as uint8
-- Native thread pools are capped (torch, OpenCV, BLAS), which avoids oversubscription on CPUs with many cores
-- Intel GPUs (OpenVINO, `intel:gpu`): ~40% more throughput at a fraction of the CPU time (integrated Arc 140T: 20 → 29 fps,
-  300 → 22 ms CPU per frame). Export OpenVINO models with `batch=1`, see [model development](doc/Model_Development.md)
-- Batches form dynamically from the frames that queue up while the model is busy: small batches (low latency) at light load,
-  full batches under load
-- **Breaking:** `max_batch_interval` is removed (an old value is ignored). `max_batch_size` is optional and defaults to the
-  TensorRT engine's maximum batch size, 1 on device `cpu` (batching does not help there), or 8 otherwise
+- **Breaking:** the setting `max_batch_interval` is removed (an old value is ignored); batches now form automatically from
+  the frames waiting while the model is busy. `max_batch_size` is optional and picks a sensible default
+- **Breaking:** the Debian/APT package is no longer provided; releases ship as Docker image only
+- Much higher throughput at lower CPU usage, roughly 3x on Nvidia GPUs with TensorRT and ~40% more on Intel GPUs with
+  OpenVINO; see [benchmark](benchmark/README.md). OpenVINO models should be exported with `batch=1`,
+  see [model development](doc/Model_Development.md)
 - New settings `decode_workers` and `model.cpu_threads`
-- Removed the Debian/APT packaging (no longer maintained); releases ship as Docker image only
-- Fix: `model.fp16` had no effect for PyTorch models and crashed TensorRT models (it was passed to the wrong AutoBackend parameter)
-- Compatibility: existing TensorRT engines keep working. An explicit `max_batch_size` larger than the engine's maximum is capped
-  (with a warning). A model returning fewer results than frames is now an error instead of silently dropping frames.
-  See the TensorRT requirements in [model development](doc/Model_Development.md)
-- Fix: non max suppression could leave duplicate boxes (ultralytics' fallback NMS was used because torchvision was not imported)
-- Fix: frames of different sizes can be mixed in one batch
+- New metrics `object_detector_decode_duration`, `_preprocess_duration`, `_inference_duration` and `_postprocess_duration`;
+  `object_detector_get_duration` now covers the full processing time per frame
+- Clear error messages at startup when the model format or device does not fit the image variant
 - Frames that cannot be decoded are skipped with a warning instead of stopping the stage
-- New metrics: `object_detector_decode_duration`, `_preprocess_duration`, `_inference_duration`, `_postprocess_duration`;
-  `object_detector_get_duration` now measures from decode start to serialized output per frame
+- Existing TensorRT engines keep working. A `max_batch_size` larger than the engine's maximum is lowered to it (with a warning)
+- A model that returns fewer results than frames now causes an error instead of silently dropping frames
+- Fix: `model.fp16` had no effect for PyTorch models and crashed TensorRT models
+- Fix: duplicate detection boxes could remain for the same object
+- Fix: frames of different sizes can now be processed together
 
 ### 4.3.1
 - Update `sae-cv-base` to 0.3.0 (PyTorch 2.7.1 built against CUDA 12.8, adds support for Nvidia Blackwell GPUs / sm_120, e.g. RTX 5070 Ti)
