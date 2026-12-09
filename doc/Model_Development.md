@@ -2,7 +2,8 @@
 A model optimized with Nvidia TensorRT can be much faster (200-300% increase in throughput), but is a lot more difficult to handle
 compare to the pytorch model, which is very portable.\
 Other detector settings strongly depend on the parameters that were used for the TensorRT optimizization, e.g. inference size and batch size.\
-Also, the installed Nvidia driver and CUDA component versions need to be tightly managed. The Docker image currently requires an Nvidia driver >= 570 (CUDA 12.8).
+Also, the installed Nvidia driver and CUDA component versions need to be tightly managed. The Docker image currently requires an Nvidia driver >= 570 (CUDA 12.8).\
+TensorRT engines only run in the `cuda` variant of the Docker image (see [image variants](../README.md#image-variants)).
 
 ## Requirements for running a TensorRT engine
 An engine only runs if all of these match:
@@ -77,7 +78,8 @@ trtexec --onnx=yolov8m.onnx --saveEngine=yolov8m.engine --fp16 --minShapes=image
 
 # Intel OpenVINO
 For Intel GPUs (`device: intel:gpu`, integrated or Arc) and `intel:cpu`, export the model to OpenVINO with batch size 1 and
-dynamic shapes, and point `model.weights_path` at the exported directory:
+dynamic shapes, and point `model.weights_path` at the exported directory. OpenVINO models run in the `openvino` variant of the
+Docker image (Intel GPU and CPU) or the `cpu` variant (`intel:cpu` only), see [image variants](../README.md#image-variants):
 ```python
 from ultralytics import YOLO
 YOLO('yolov8m.pt').export(format='openvino', imgsz=(736, 1280), dynamic=True, batch=1)

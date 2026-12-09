@@ -18,10 +18,12 @@ pydantic-settings = "^2.0.3"
 prometheus-client = ">=0.19.0"
 setuptools = "^74.0.0"
 
-# 
 [tool.poetry.group.dev.dependencies]
 pytest = "8.4.1"
-# DO NOT CHANGE THE VERSIONS BELOW, they must match the versions in the docker base image (https://github.com/starwit/build-containers/tree/main/sae-cv-base)
+# DO NOT CHANGE THE VERSIONS BELOW, they must match the docker base image sae-cv-base 1.0.0 (https://github.com/starwit/sae-cv-base).
+# torch / torchvision / tensorrt match its `cuda` variant (the `openvino` and `cpu` variants use the +cpu builds of the same torch release),
+# openvino matches its `openvino` and `cpu` variants, ultralytics is the same in all variants.
+# They stay in the dev group: `poetry export` (main group only) must not reinstall them over the base image's packages.
 tensorrt-cu12 = {version = "10.13.2.6", source = "nvidia"}
 tensorrt-cu12-libs = {version = "10.13.2.6", source = "nvidia"}
 tensorrt-cu12-bindings = {version = "10.13.2.6", source = "nvidia"}
