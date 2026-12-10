@@ -85,5 +85,6 @@ from ultralytics import YOLO
 YOLO('yolov8m.pt').export(format='openvino', imgsz=(736, 1280), dynamic=True, batch=1)
 ```
 The detector still batches (`max_batch_size` defaults to 8): with a `batch=1` export, ultralytics runs a whole batch as one
-inference request. An export with `batch=8` makes it run every image as its own asynchronous request instead, which was
+inference request. This needs `dynamic=True`: an export without it has a fixed input shape, so the detector limits
+batches to the export's batch size (1 frame at a time with `batch=1`). An export with `batch=8` makes it run every image as its own asynchronous request instead, which was
 ~20% slower on an integrated Arc GPU and needed twice the CPU. See the Intel results in [benchmark](../benchmark/README.md).

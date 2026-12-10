@@ -135,7 +135,11 @@ class Model:
 
     @property
     def max_batch_size(self) -> Optional[int]:
-        """The largest batch the model accepts, if it is limited (TensorRT engines), else None."""
+        """The largest batch the model accepts, if it is limited (TensorRT engines, static OpenVINO exports), else None."""
+        if self._model_type == ModelType.OPENVINO:
+            # Exports without `dynamic=True` have a fixed input shape, so they only accept their export batch size
+            batch_dim = self._model.ov_compiled_model.input(0).get_partial_shape()[0]
+            return None if batch_dim.is_dynamic else batch_dim.get_length()
         if self._model_type != ModelType.TENSORRT:
             return None
         if self._model.dynamic and self._model.is_trt10:

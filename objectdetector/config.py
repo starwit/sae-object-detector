@@ -51,7 +51,7 @@ class ObjectDetectorConfig(BaseSettings):
     log_level: LogLevel = LogLevel.WARNING
     model: ModelConfig
     # Upper limit for batches, which form from the frames that queue up while the model is busy.
-    # None -> the engine's maximum batch size for TensorRT, 1 on device 'cpu', 8 otherwise. Capped at the engine's maximum.
+    # None -> the model's maximum batch size (TensorRT engines, static OpenVINO exports), 1 on device 'cpu', 8 otherwise. Capped at the model's maximum.
     max_batch_size: Optional[Annotated[int, Field(ge=1)]] = None
     # Number of threads deserializing and decoding input frames in parallel to inference
     decode_workers: Annotated[int, Field(ge=1)] = 4

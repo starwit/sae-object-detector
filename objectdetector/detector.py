@@ -85,7 +85,7 @@ class Detector:
                 effective = DEFAULT_MAX_BATCH_SIZE
         elif model_max is not None and configured > model_max:
             logger.warning(f'max_batch_size {configured} is larger than the model supports, using {model_max} '
-                           f'(export the TensorRT engine with a larger batch size to use bigger batches)')
+                           f'(export the model with a larger batch size, or dynamic for OpenVINO, to use bigger batches)')
             effective = model_max
         else:
             effective = configured

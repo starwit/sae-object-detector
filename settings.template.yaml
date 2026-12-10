@@ -8,7 +8,7 @@ model:
   nms_agnostic: False                       # Whether to treat all bounding boxes as the same class during non max suppression
   # fp16: False                             # Half precision inference for PyTorch models on cuda (TensorRT engines have their precision built in)
   # cpu_threads: 4                          # CPU threads for inference with device "cpu"; Delete property to use all physical cores
-# max_batch_size: 8                         # Batches form automatically from frames that queue up while the model is busy. Delete property to use the engine's maximum (TensorRT), 1 (device "cpu") or 8 (other)
+# max_batch_size: 8                         # Batches form automatically from frames that queue up while the model is busy. Delete property to use the model's maximum (TensorRT, static OpenVINO), 1 (device "cpu") or 8 (other)
 decode_workers: 4                           # Threads decoding input frames in parallel to inference
 drop_edge_detections: False                 # Whether to drop detections touching the frame edge
 redis:

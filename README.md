@@ -60,6 +60,9 @@ With [dependabot.yml](.github/dependabot.yml) a scheduled version update via Dep
 
 ## Changelog
 ### Unreleased
+- Fix: OpenVINO models exported without `dynamic=True` crashed under load (`The tensor size is not equal to model`)
+
+### 5.0.0
 - **Breaking:** the Docker image comes in three hardware variants, `<version>-cuda`, `<version>-openvino` and `<version>-cpu`
   (see [image variants](#image-variants)); there is no plain `<version>` tag anymore. Add the suffix that fits your model
   format and device to the image tag. The `openvino` and `cpu` images are much smaller (~2 GB instead of ~13 GB)
