@@ -53,13 +53,14 @@ The following Github Actions are available:
   to Docker Hub as `<version>-<run number>-<variant>`.
 * [Create release](.github/workflows/create-release.yml): Manually executed action. Creates a github release with tag and pushes the docker image
   in all three variants (`<version>-<variant>`) to Docker Hub, by using and incrementing the version in pyproject.toml. Poetry is updating to next version by using "patch, minor and major" keywords. If you want to change to non-incremental version, set version in directly in pyproject.toml and execute create release afterwards.
+  The `### Unreleased` section of the changelog below is renamed to the new version, so collect changes under that heading.
 
 ## Dependabot Version Update
 
 With [dependabot.yml](.github/dependabot.yml) a scheduled version update via Dependabot is configured. Dependabot creates a pull request if newer versions are available and the compilation is checked via PR build.
 
 ## Changelog
-### Unreleased
+### 5.0.1
 - Fix: OpenVINO models exported without `dynamic=True` crashed under load (`The tensor size is not equal to model`)
 
 ### 5.0.0
